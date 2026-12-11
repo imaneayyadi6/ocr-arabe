@@ -1,0 +1,40 @@
+spring:
+  application:
+    name: ocr-service
+
+  threads:
+    virtual:
+      enabled: true
+
+  servlet:
+    multipart:
+      max-file-size: ${OCR_MAX_FILE_SIZE:10MB}
+      max-request-size: ${OCR_MAX_FILE_SIZE:10MB}
+      file-size-threshold: ${OCR_SEUIL_MEMOIRE:11MB}
+
+  mvc:
+    problemdetails:
+      enabled: true
+
+ocr:
+  tessdata: ${OCR_TESSDATA:C:/Program Files/Tesseract-OCR/tessdata}
+  paddle:
+    dossier: ${OCR_PADDLE_DOSSIER:./models}
+    cote-max: ${OCR_PADDLE_COTEMAX:960}
+  langue: ${OCR_LANGUE:eng}
+  budget-ms: ${OCR_BUDGET_MS:6000}
+  lectures-simultanees: ${OCR_LECTURES_SIMULTANEES:4}
+  attente-ms: ${OCR_ATTENTE_MS:2000}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+server:
+  port: ${SERVER_PORT:8087}
+
+logging:
+  level:
+    com.example.ocr: ${LOG_LEVEL:INFO}
