@@ -2,7 +2,7 @@
 
 Service autonome qui lit une CIN marocaine à partir d'une photo ou d'un scan :
 
-- **recto** : numéro de CIN, nom et prénom (en caractères latins) ;
+- **recto** : numéro de CIN, nom et prénom en français, et nom et prénom en arabe (avec PaddleOCR-VL, voir plus bas) ;
 - **verso** : zone MRZ (numéro de CIN, nom, prénom, avec contrôle des chiffres de vérification).
 
 Aucune image n'est conservée, et ni CIN ni nom n'apparaissent dans les logs. Le résultat est toujours à relire par une personne.
@@ -12,7 +12,8 @@ Aucune image n'est conservée, et ni CIN ni nom n'apparaissent dans les logs. Le
 - **JDK 25** et **Maven 3.9.x**
 - **Tesseract 5** avec le fichier `eng.traineddata` :
   - Windows : installeur UB Mannheim (5.4.0), dossier par défaut `C:\Program Files\Tesseract-OCR` ;
-  - Linux : `sudo apt install tesseract-ocr` (`eng.traineddata` est inclus).
+  - Linux : `sudo apt install tesseract-ocr` (`eng.traineddata` est inclus), puis indiquer son dossier
+    dans `OCR_TESSDATA` (par exemple `/usr/share/tesseract-ocr/5/tessdata`) : le défaut est le chemin Windows.
 - Les **modèles PaddleOCR** (format ONNX), fournis dans le dossier `models/` :
 
   | Fichier | Rôle | SHA-256 |
@@ -36,9 +37,12 @@ Si le serveur ne repond pas, le recto est lu comme avant (PaddleOCR classique, p
 
 **Installation (Windows, GPU NVIDIA conseille) :**
 
-- llama.cpp : archive `llama-<version>-bin-win-cuda-12.4-x64.zip` **et** `cudart-llama-bin-win-cuda-12.4-x64.zip`
-  depuis https://github.com/ggml-org/llama.cpp/releases, dezippees dans `%USERPROFILE%\tools\llama.cpp`
-  (sans GPU : `...-bin-win-cpu-x64.zip`, plus lent) ;
+- llama.cpp, **version b13083** (celle avec laquelle tout a ete teste ; une autre version peut se comporter
+  differemment avec ce modele) : page https://github.com/ggml-org/llama.cpp/releases/tag/b13083, archives
+  `llama-b13083-bin-win-cuda-12.4-x64.zip` **et** `cudart-llama-bin-win-cuda-12.4-x64.zip`, dezippees toutes
+  les deux dans `%USERPROFILE%\tools\llama.cpp` (il faut un GPU NVIDIA avec un pilote recent) ;
+  sans GPU NVIDIA : `llama-b13083-bin-win-cpu-x64.zip` seule.
+  Verification : `& "$env:USERPROFILE\tools\llama.cpp\llama-server.exe" --version` affiche `build 13083`.
 - modele officiel : `PaddleOCR-VL-1.6-GGUF.gguf` et `PaddleOCR-VL-1.6-GGUF-mmproj.gguf` depuis
   https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF, dans `models/paddleocr-vl/` (1,7 Go, non commite).
 
@@ -47,11 +51,30 @@ Si le serveur ne repond pas, le recto est lu comme avant (PaddleOCR classique, p
   | `PaddleOCR-VL-1.6-GGUF.gguf` | `F3AE46EC885050ACF4B3D31944431E1FD90D50664FB09126AF4A3C050BA14EE8` |
   | `PaddleOCR-VL-1.6-GGUF-mmproj.gguf` | `204D757D7610D9B3FAAB10D506D69E5B244E32BF765E2BAB2D0167E65E0A058A` |
 
-**Lancement**, dans un terminal a part, avant le service :
+**Lancement**, depuis la racine du projet, dans un terminal a part, **avant** le service :
 
 ```
-.\scripts\start-paddleocr-vl.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\start-paddleocr-vl.ps1
 ```
+
+(`-ExecutionPolicy Bypass` evite l'erreur « l'execution de scripts est desactivee sur ce systeme », frequente
+sous Windows ; elle ne vaut que pour cette commande.) Le serveur est pret quand
+http://127.0.0.1:8090/health repond `{"status":"ok"}` (le chargement du modele prend quelques secondes).
+
+**Linux / macOS (non teste)** : sur la meme page b13083, prendre `llama-b13083-bin-ubuntu-x64.tar.gz` (Linux,
+processeur), ou `llama-b13083-bin-ubuntu-cuda-12.8-x64.tar.gz` **et** `cudart-llama-b13083-bin-ubuntu-cuda-12.8-x64.tar.gz`
+(Linux, GPU NVIDIA), ou `llama-b13083-bin-macos-arm64.tar.gz` (Mac Apple Silicon). Puis, depuis la racine du
+projet, lancer avec le `llama-server` de l'archive la meme commande que le script :
+
+```
+llama-server -m models/paddleocr-vl/PaddleOCR-VL-1.6-GGUF.gguf \
+  --mmproj models/paddleocr-vl/PaddleOCR-VL-1.6-GGUF-mmproj.gguf \
+  --host 127.0.0.1 --port 8090 --temp 0 -ngl 99 -np 4 -c 8192
+```
+
+**Vitesse :** mesuree sur un portable avec GPU NVIDIA RTX 4060 (8 Go) : 1,5 a 4 secondes par carte. Sans GPU
+NVIDIA, ca marche aussi mais plus lentement ; la duree sur processeur seul n'a pas ete mesuree. Au-dela de
+`OCR_VL_TIMEOUT_MS` (30 s par ligne par defaut), le recto est lu par PaddleOCR classique, sans les noms arabes.
 
 Au demarrage du service, la ligne `PaddleOCR-VL configure : http://127.0.0.1:8090` doit apparaitre, et chaque
 lecture du recto journalise `Lecture recto (paddleocr-vl)`.
@@ -125,14 +148,18 @@ mvn spring-boot:run
 
 Dans un IDE, lancer `OcrServiceApplication` avec la racine du projet comme dossier de travail, sinon `./models` ne sera pas trouvé.
 
-Le service écoute sur le port **8087**. Au démarrage, ces deux lignes doivent apparaître :
+Le service écoute sur le port **8087**. Au démarrage, ces quatre lignes doivent apparaître :
 
 ```
 Moteur OCR pret : tessdata=..., langue=eng
 Moteur PaddleOCR pret : ...
+Modele arabe PaddleOCR pret : controle croise des noms en arabe actif
+PaddleOCR-VL configure : http://127.0.0.1:8090
 ```
 
 > **Attention :** si les modèles PaddleOCR ne sont pas trouvés, le service démarre quand même et lit le recto avec Tesseract, **sans erreur**, et beaucoup moins bien. Avant toute mesure, vérifiez que la ligne `Moteur PaddleOCR pret` est bien présente.
+>
+> De même, `PaddleOCR-VL configure` dit seulement que l'adresse est réglée, pas que le serveur tourne : s'il est arrêté, le recto est lu par PaddleOCR classique, **sans noms arabes et sans erreur**. Lancez donc `start-paddleocr-vl.ps1` avant le service, et vérifiez que chaque lecture journalise `Lecture recto (paddleocr-vl)`.
 
 ## Endpoints
 
@@ -140,9 +167,9 @@ Tous les endpoints reçoivent un fichier en `multipart/form-data`, dans le champ
 
 | Méthode | Chemin | Rôle |
 |---|---|---|
-| POST | `/cin/recto` | Lit le recto (CIN, nom, prénom) |
-| POST | `/cin` | Lit la MRZ du verso |
-| POST | `/cin/auto` | Reconnaît la face envoyée puis la lit |
+| POST | `/cin/recto` | Lit le recto : CIN, nom et prénom en français, nom et prénom en arabe |
+| POST | `/cin` | Lit la MRZ du verso (pas d'arabe : la MRZ n'en contient pas) |
+| POST | `/cin/auto` | Reconnaît la face envoyée puis la lit comme `/cin/recto` ou `/cin` |
 
 Documentation interactive : http://localhost:8087/swagger-ui.html
 
@@ -163,7 +190,7 @@ Réponse (données fictives) :
   "nomArabe": "الإدريسي",
   "prenomArabe": "محمد",
   "statut": "A_VERIFIER",
-  "alertes": ["Nom et prenom a relire"],
+  "alertes": ["Lecture du recto : relisez tous les champs (aucun chiffre de controle au recto)"],
   "dureeMs": 1200
 }
 ```
