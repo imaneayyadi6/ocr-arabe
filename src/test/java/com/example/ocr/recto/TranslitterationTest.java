@@ -11,6 +11,8 @@ class TranslitterationTest {
     @ParameterizedTest(name = "{0} = {1}")
     @CsvSource({
             "زينب, ZAINEB",
+            "مصطفى, MUSTAPHA",
+            "مصطفى, MOUSTAFA",
             "العلمي, EL ALAMI",
             "محمد, MOHAMMED",
             "محمد, MOHAMED",

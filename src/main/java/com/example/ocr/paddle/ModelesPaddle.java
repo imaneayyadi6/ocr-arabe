@@ -36,6 +36,9 @@ public class ModelesPaddle implements DisposableBean {
     private static final double MARGE_LONG = 0.6;
     private static final double MARGE_TRAVERS = 0.25;
     private static final double PAVE_MAX = 2.5;
+    /** Partie de la carte (en hauteur) ou chercher de nouveau un nom arabe manquant. */
+    private static final double HAUT_AGRANDI = 0.15;
+    private static final double BAS_AGRANDI = 0.8;
 
     private final int coteMax;
     private final OrtEnvironment env;
@@ -94,15 +97,36 @@ public class ModelesPaddle implements DisposableBean {
      * @throws MoteurOcrException modele absent ou en erreur
      */
     public LigneLue lireArabe(BufferedImage ligne) {
+        LigneArabe l = lireArabeDetaillee(ligne);
+        return new LigneLue(l.texte(), l.score());
+    }
+
+    /**
+     * Comme {@link #lireArabe}, en gardant aussi les probabilites de chaque lettre a chaque position :
+     * elles servent a choisir entre plusieurs noms possibles (voir {@link ProbabilitesLigne#ecart}).
+     *
+     * @throws MoteurOcrException modele absent ou en erreur
+     */
+    public LigneArabe lireArabeDetaillee(BufferedImage ligne) {
         if (arabe == null) {
             throw new MoteurOcrException("Modele arabe PaddleOCR indisponible", null);
         }
         try {
-            Reconnaissance.TexteLu t = lire(arabe, enRgb(ligne));
-            return new LigneLue(ordreDeLecture(t.texte()), t.score());
+            Reconnaissance.Entree e = Reconnaissance.preparer(enRgb(ligne));
+            long[] forme = new long[3];
+            float[] sortie = executer(arabe.session(), e.donnees(),
+                    new long[] { 1, 3, Reconnaissance.HAUTEUR, e.largeur() }, forme);
+            int pas = (int) forme[1], classes = (int) forme[2];
+            Reconnaissance.TexteLu t = Reconnaissance.decoder(sortie, pas, classes, arabe.dictionnaire());
+            return new LigneArabe(ordreDeLecture(t.texte()), t.score(),
+                    ProbabilitesLigne.de(sortie, pas, classes, arabe.dictionnaire()));
         } catch (OrtException ex) {
             throw new MoteurOcrException("Le modele arabe PaddleOCR n'a pas pu lire la ligne", ex);
         }
+    }
+
+    /** Une ligne lue par le modele arabe : texte (ordre de lecture), confiance, et probabilites. */
+    public record LigneArabe(String texte, double score, ProbabilitesLigne probabilites) {
     }
 
     /**
@@ -226,6 +250,16 @@ public class ModelesPaddle implements DisposableBean {
      * @return null si la ligne francaise n'est pas a peu pres horizontale
      */
     public static BufferedImage bandeArabe(BufferedImage carte, Boite latin) {
+        return bandeArabe(carte, latin, 0, carte.getWidth() - 1);
+    }
+
+    /**
+     * Comme {@link #bandeArabe(BufferedImage, Boite)}, montee de {@code decalage} hauteurs de ligne
+     * (sur l'ancien modele de carte, le nom arabe est imprime plus haut au-dessus du nom francais) et
+     * arretee a {@code xFin} : sur l'ancien modele, la photo est a droite des noms arabes et ne doit
+     * pas etre lue avec eux.
+     */
+    public static BufferedImage bandeArabe(BufferedImage carte, Boite latin, double decalage, double xFin) {
         double[] xs = latin.xs(), ys = latin.ys();
         double ux = xs[1] - xs[0], uy = ys[1] - ys[0], lu = Math.hypot(ux, uy);
         double nx = xs[3] - xs[0], ny = ys[3] - ys[0], h = Math.hypot(nx, ny);
@@ -238,11 +272,11 @@ public class ModelesPaddle implements DisposableBean {
         ny /= h;
         double w = carte.getWidth();
         double tDebut = Math.max(0, (DEBUT_COLONNE_ARABE * w - xs[0]) / ux);
-        double tFin = (w - 1 - xs[0]) / ux;
+        double tFin = (Math.min(w - 1, xFin) - xs[0]) / ux;
         if (tFin <= tDebut) {
             return null;
         }
-        double haut = -BANDE_HAUT * h, bas = BANDE_BAS * h;
+        double haut = -(BANDE_HAUT + decalage) * h, bas = (BANDE_BAS - decalage) * h;
         double[] t = { tDebut, tFin, tFin, tDebut };
         double[] o = { haut, haut, bas, bas };
         double[] bx = new double[4], by = new double[4];
@@ -299,6 +333,42 @@ public class ModelesPaddle implements DisposableBean {
                     carte.getWidth(), carte.getHeight(), Math.round(Cadrage.nettete(carte)));
         }
         return carte;
+    }
+
+    /**
+     * Seconde chance quand une ligne de nom arabe n'a pas ete trouvee : la partie droite de la carte
+     * (a partir de {@code debut}, en part de la largeur), sans l'en-tete ni le bas ou il n'y a pas de
+     * nom, est agrandie deux fois et les lignes y sont cherchees de nouveau. Un texte petit ou pale
+     * est souvent trouve une fois plus grand.
+     *
+     * @return les lignes trouvees, decoupees (sans les lire)
+     * @throws MoteurOcrException modele en erreur
+     */
+    public List<BufferedImage> lignesAgrandies(BufferedImage carte, double debut) {
+        if (!disponible()) {
+            throw new MoteurOcrException("Moteur PaddleOCR indisponible", null);
+        }
+        int x0 = (int) Math.clamp(debut * carte.getWidth(), 0, carte.getWidth() - 1);
+        int y0 = (int) (HAUT_AGRANDI * carte.getHeight()), y1 = (int) (BAS_AGRANDI * carte.getHeight());
+        BufferedImage partie = carte.getSubimage(x0, y0, carte.getWidth() - x0, Math.max(1, y1 - y0));
+        BufferedImage grande = Detection.redimensionner(enRgb(partie), 2 * partie.getWidth(), 2 * partie.getHeight());
+        try {
+            Detection.Entree e = Detection.preparer(grande, 2 * coteMax);
+            float[] proba = executer(detection, e.donnees(), new long[] { 1, 3, e.hauteur(), e.largeur() });
+            List<Boite> boites = Detection.boites(proba, e.hauteur(), e.largeur(), grande.getWidth(),
+                    grande.getHeight());
+            double epaisseurLigne = mediane(boites.stream().mapToInt(ModelesPaddle::epaisseur).toArray());
+            List<BufferedImage> res = new ArrayList<>();
+            for (Boite b : boites) {
+                boolean pave = epaisseur(b) > PAVE_MAX * epaisseurLigne;
+                if (b.y2() - b.y1() >= 2 * HAUTEUR_MIN && !pave) {
+                    res.add(avecMarge(grande, b));
+                }
+            }
+            return res;
+        } catch (OrtException ex) {
+            throw new MoteurOcrException("Le moteur PaddleOCR n'a pas pu lire l'image", ex);
+        }
     }
 
     private List<Boite> detecter(BufferedImage carte) throws OrtException {

@@ -8,6 +8,7 @@ import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import com.example.ocr.engine.MoteurOcrException;
 import com.example.ocr.paddle.ModelesPaddle;
+import com.example.ocr.paddle.ProbabilitesLigne;
 import com.example.ocr.paddle.ModelesPaddle.ZoneTexte;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -62,25 +63,78 @@ public class LecteurNomsArabes {
         int largeur = decoupage.carte().getWidth();
         List<ZoneTexte> droite = decoupage.zones().stream().filter(z -> z.x2() > DEBUT_COLONNE * largeur).toList();
         List<BlocTexte> lignes = new ArrayList<>(droite.size());
+        List<Lecture> lues = new ArrayList<>(droite.size());
         for (ZoneTexte z : droite) {
-            ModelesPaddle.LigneLue l = modeles.lireArabe(z.image());
+            ModelesPaddle.LigneArabe l = modeles.lireArabeDetaillee(z.image());
             lignes.add(new BlocTexte(espaces(l.texte()), l.score(), z.x1(), z.y1(), z.x2(), z.y2()));
+            lues.add(new Lecture(espaces(l.texte()), false, l.probabilites()));
         }
         // par position (prenom = 1re ligne, nom = 2e) : sert seulement si le nom francais manque
         List<String> parPosition = LecteurRectoPaddle.nomsArabes(lignes, DEBUT_COLONNE * largeur, -1, -1);
         LectureRecto avecPosition = new LectureRecto(r.cin(), r.nom(), r.prenom(),
                 parPosition.size() > 1 ? parPosition.get(1) : null, parPosition.isEmpty() ? null : parPosition.get(0));
-        List<String> lues = lignes.stream().map(BlocTexte::texte).filter(t -> ARABE.matcher(t).find()).toList();
-        return controler(avecPosition, lues, latin -> relireBande(decoupage, latin), nomsConnus);
+        double fin = finColonneArabe(lignes, largeur, decoupage.carte().getHeight());
+        // chaque bande n'est relue qu'une fois, meme si le controle est refait (colonne agrandie)
+        java.util.Map<String, List<Lecture>> bandes = new java.util.HashMap<>();
+        Function<String, List<Lecture>> bande = latin -> bandes.computeIfAbsent(latin,
+                l -> relireBande(decoupage, l, fin));
+        LectureRecto res = controlerLectures(avecPosition, lues, bande, nomsConnus);
+        if (manque(r.nom(), res.nomArabe()) || manque(r.prenom(), res.prenomArabe())) {
+            // seconde chance : la colonne de droite agrandie, ou un texte petit ou pale est mieux trouve
+            List<Lecture> plus = new ArrayList<>(lues);
+            for (BufferedImage img : modeles.lignesAgrandies(decoupage.carte(), DEBUT_COLONNE - 0.1)) {
+                ModelesPaddle.LigneArabe l = modeles.lireArabeDetaillee(img);
+                plus.add(new Lecture(espaces(l.texte()), false, l.probabilites()));
+            }
+            LectureRecto agrandie = controlerLectures(avecPosition, plus, bande, nomsConnus);
+            if (remplis(agrandie) > remplis(res)) {
+                log.debug("[diag arabe] nom trouve sur la colonne agrandie");
+                res = agrandie;
+            }
+        }
+        return res;
+    }
+
+    /**
+     * Ou finit la colonne des textes arabes : le bord droit des lignes arabes sous l'en-tete
+     * (la plus longue), un peu elargi. Sur la nouvelle carte, c'est le bord de la carte ; sur l'ancienne, la
+     * photo commence juste apres.
+     */
+    static double finColonneArabe(List<BlocTexte> lignes, int largeur, int hauteur) {
+        double[] bords = lignes.stream()
+                .filter(b -> b.y1() > EN_TETE * hauteur && LETTRES_ARABES.matcher(b.texte()).results().count() >= 3)
+                .mapToDouble(BlocTexte::x2).sorted().toArray();
+        if (bords.length < 2) {
+            return largeur - 1;
+        }
+        return Math.min(largeur - 1, bords[bords.length - 1] + MARGE_FIN * largeur);
+    }
+
+    private static final Pattern LETTRES_ARABES = Pattern.compile("[\\u0621-\\u064A]");
+    /** L'en-tete de la carte (ROYAUME DU MAROC...) va au-dessus de la photo : on ne le compte pas. */
+    private static final double EN_TETE = 0.2;
+    private static final double MARGE_FIN = 0.03;
+
+    private static boolean manque(String latin, String arabe) {
+        return latin != null && arabe == null;
+    }
+
+    private static int remplis(LectureRecto r) {
+        return (r.nomArabe() != null ? 1 : 0) + (r.prenomArabe() != null ? 1 : 0);
     }
 
     /**
      * Une lecture du modele arabe.
      *
-     * @param bande lu dans la bande a cote du nom francais : on peut y chercher le nom parmi les mots
-     *              (ailleurs, un mot d'une autre ligne pourrait se prononcer comme un nom court)
+     * @param bande        lu dans la bande a cote du nom francais : on peut y chercher le nom parmi les
+     *                     mots (ailleurs, un mot d'une autre ligne pourrait se prononcer comme un nom court)
+     * @param probabilites ce que le modele a vu sur la ligne, pour choisir entre plusieurs noms
+     *                     possibles ; null si inconnu
      */
-    record Lecture(String texte, boolean bande) {
+    record Lecture(String texte, boolean bande, ProbabilitesLigne probabilites) {
+        Lecture(String texte, boolean bande) {
+            this(texte, bande, null);
+        }
     }
 
     static LectureRecto controler(LectureRecto r, List<String> lignes, Function<String, List<Lecture>> bande) {
@@ -104,7 +158,12 @@ public class LecteurNomsArabes {
      */
     static LectureRecto controler(LectureRecto r, List<String> lignes, Function<String, List<Lecture>> bande,
             NomsConnus noms) {
-        List<Lecture> lues = lignes.stream().map(t -> new Lecture(espaces(t), false)).toList();
+        return controlerLectures(r, lignes.stream().map(t -> new Lecture(espaces(t), false)).toList(), bande, noms);
+    }
+
+    /** Comme {@link #controler(LectureRecto, List, Function, NomsConnus)}, avec les probabilites des lignes. */
+    static LectureRecto controlerLectures(LectureRecto r, List<Lecture> lues, Function<String, List<Lecture>> bande,
+            NomsConnus noms) {
         Choix prenom = choisir(r.prenom(), r.prenomArabe(), lues, bande, noms);
         Choix nom = choisir(r.nom(), r.nomArabe(), lues, bande, noms);
         log.debug("[diag arabe] controle : nom={}, prenom={}", nom.verdict(), prenom.verdict());
@@ -131,12 +190,13 @@ public class LecteurNomsArabes {
             // pas de nom francais pour verifier : le nom arabe trouve par sa position, a relire
             return new Choix(parPosition, ControleArabe.NON_CONTROLE);
         }
-        Choix c = parmi(latin, lues, noms);
+        List<String> candidats = noms.candidats(latin);
+        Choix c = parScore(latin, lues, parmi(latin, lues, noms), candidats, noms);
         if (c != null) {
             return c;
         }
         List<Lecture> relues = bande.apply(latin);
-        c = parmi(latin, relues, noms);
+        c = parScore(latin, relues, parmi(latin, relues, noms), candidats, noms);
         if (c == null) {
             // aucune lecture ne se prononce comme le nom francais : une seule lettre mal lue ?
             List<Lecture> toutes = new ArrayList<>(lues);
@@ -159,6 +219,88 @@ public class LecteurNomsArabes {
         }
         return null;
     }
+
+    /**
+     * Choix parmi les noms de la liste qui se prononcent comme le francais ({@code candidats}), en
+     * demandant au modele ce que chacun coute sur l'image ({@link ProbabilitesLigne#ecart}) au lieu de
+     * se fier a sa seule lecture lettre par lettre. Le modele hesite souvent entre {@code ا} et
+     * {@code إ}, ou sur un point : la bonne ecriture coute alors presque rien, meme si la lecture a
+     * donne l'autre. Un nom que l'image ne montre pas coute cher et n'est jamais pris.
+     *
+     * @param lu ce que donne la lecture ordinaire ({@link #parmi}) ; null si rien ne se prononce comme
+     *           le francais
+     * @return le meilleur nom de la liste s'il est assez probable, sinon {@code lu}
+     */
+    static Choix parScore(String latin, List<Lecture> lues, Choix lu, List<String> candidats, NomsConnus noms) {
+        if (lu != null && (lu.verdict() == ControleArabe.CORRIGE_PAR_LISTE || noms.contient(lu.texte()))) {
+            return lu; // un nom connu, lu sur l'image et qui se prononce comme le francais
+        }
+        String meilleur = null;
+        double rangMeilleur = Double.NEGATIVE_INFINITY;
+        double second = Double.NEGATIVE_INFINITY; // le meilleur rang d'un autre nom de la liste
+        for (String n : candidats) {
+            if (lu != null && Double.isInfinite(NomsConnus.distance(NomsConnus.propre(lu.texte()), n))) {
+                // il faudrait effacer une lettre bien lue (الحدادي -> الحداد) : jamais
+                continue;
+            }
+            double rangNom = Double.NEGATIVE_INFINITY;
+            boolean pris = false;
+            for (Lecture l : lues) {
+                if (l.probabilites() == null) {
+                    continue;
+                }
+                // classement : toute lettre lue hors du nom compte (memes autres mots pour tous les noms) ;
+                // acceptation : dans la bande, les autres mots ne comptent pas, mais le seuil est plus strict
+                double rang = l.probabilites().ecart(n, false);
+                double accepte = l.bande() ? l.probabilites().ecart(n, true) : rang;
+                pris |= accepte >= -(l.bande() ? ECART_MAX_BANDE : ECART_MAX);
+                rangNom = Math.max(rangNom, rang);
+            }
+            if (pris && rangNom > rangMeilleur) {
+                second = Math.max(second, rangMeilleur);
+                meilleur = n;
+                rangMeilleur = rangNom;
+            } else {
+                second = Math.max(second, rangNom);
+            }
+        }
+        if (meilleur == null) {
+            return lu;
+        }
+        if (rangMeilleur - second < MARGE_AMBIGUITE) {
+            // deux noms de la liste presque aussi probables (نبيل et نبيلة) : l'image ne tranche pas
+            log.debug("[diag arabe] {} : {} et un autre nom presque aussi probables, pas de choix", latin, meilleur);
+            return lu;
+        }
+        if (lu != null) {
+            double rangLu = Double.NEGATIVE_INFINITY;
+            for (Lecture l : lues) {
+                if (l.probabilites() != null) {
+                    rangLu = Math.max(rangLu, l.probabilites().ecart(lu.texte(), false));
+                }
+            }
+            // un nom rare absent de la liste, nettement mieux vu que tout nom de la liste : on le garde
+            if (rangLu - PREFERENCE_LISTE > rangMeilleur) {
+                return lu;
+            }
+        }
+        log.debug("[diag arabe] {} : {} choisi par score ({}), lecture ordinaire {}", latin, meilleur,
+                Math.round(rangMeilleur * 100) / 100.0, lu == null ? "aucune" : lu.texte());
+        boolean lisible = false;
+        for (Lecture l : lues) {
+            lisible |= morceaux(l.texte(), true).stream().map(NomsConnus::propre).anyMatch(meilleur::equals);
+        }
+        return new Choix(meilleur, lisible ? ControleArabe.CONFIRME : ControleArabe.CORRIGE_PAR_LISTE);
+    }
+
+    /** Un nom de la liste n'est pris que si l'image le montre assez : ecart maximal (log-probabilite). */
+    static final double ECART_MAX = 4.0;
+    /** Pareil dans la bande relue a cote du nom francais, plus bruitee (autres mots, bord de la photo). */
+    static final double ECART_MAX_BANDE = 3.0;
+    /** Le nom choisi doit etre nettement plus probable que tout autre nom de la liste. */
+    static final double MARGE_AMBIGUITE = 1.0;
+    /** Avantage donne a un nom de la liste sur une lecture qui n'y est pas (log-probabilite). */
+    static final double PREFERENCE_LISTE = 1.5;
 
     /** Une lecture a une lettre pres d'un nom connu qui se prononce comme {@code latin}. Null si aucune. */
     static Choix parListe(String latin, List<Lecture> lues, NomsConnus noms) {
@@ -221,18 +363,29 @@ public class LecteurNomsArabes {
      * Relit la bande du nom arabe a cote de la ligne du nom francais {@code latin}. La ligne francaise
      * est retrouvee en relisant les lignes de gauche avec le modele latin.
      */
-    private List<Lecture> relireBande(ModelesPaddle.Decoupage d, String latin) {
+    private List<Lecture> relireBande(ModelesPaddle.Decoupage d, String latin, double fin) {
         String cle = lettres(latin);
         int largeur = d.carte().getWidth();
         for (ZoneTexte z : d.zones()) {
             if (z.x1() >= DEBUT_COLONNE * largeur || !lettres(modeles.lireLatin(z.image()).texte()).equals(cle)) {
                 continue;
             }
-            BufferedImage img = ModelesPaddle.bandeArabe(d.carte(), z.boite());
-            return img == null ? List.of() : List.of(new Lecture(espaces(modeles.lireArabe(img).texte()), true));
+            // a la hauteur habituelle, puis plus haut (ancien modele de carte : nom arabe plus haut)
+            List<Lecture> res = new ArrayList<>();
+            for (double decalage : DECALAGES_BANDE) {
+                BufferedImage img = ModelesPaddle.bandeArabe(d.carte(), z.boite(), decalage, fin);
+                if (img != null) {
+                    ModelesPaddle.LigneArabe l = modeles.lireArabeDetaillee(img);
+                    res.add(new Lecture(espaces(l.texte()), true, l.probabilites()));
+                }
+            }
+            return res;
         }
         return List.of();
     }
+
+    /** Hauteurs (en hauteurs de ligne au-dessus de la place habituelle) ou chercher le nom arabe. */
+    private static final double[] DECALAGES_BANDE = { 0, 0.6, 1.2, 1.8, 2.4 };
 
     private static String lettres(String s) {
         return LecteurRecto.latin(s).toUpperCase().replaceAll("[^A-Z]", "");

@@ -113,6 +113,25 @@ public final class NomsConnus {
         return egalite ? null : meilleur;
     }
 
+    /** Vrai si {@code nom} est dans la liste. */
+    boolean contient(String nom) {
+        return noms.contains(propre(nom));
+    }
+
+    /** Les noms de la liste qui se prononcent comme {@code latin} (IMANE : إيمان, ايمان...). */
+    List<String> candidats(String latin) {
+        List<String> res = new ArrayList<>();
+        if (latin == null || latin.isBlank()) {
+            return res;
+        }
+        for (String n : noms) {
+            if (Translitteration.correspond(n, latin)) {
+                res.add(n);
+            }
+        }
+        return res;
+    }
+
     /** Ce qui a ete lu, ou le nom de la liste qu'il voulait dire. */
     String retoucher(String lu, String latin) {
         String c = corriger(lu, latin);

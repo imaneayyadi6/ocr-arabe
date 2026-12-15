@@ -37,7 +37,7 @@ final class Translitteration {
             Map.entry('د', Set.of("D")), Map.entry('ذ', Set.of("D", "DH")), Map.entry('ر', Set.of("R")),
             Map.entry('ز', Set.of("Z")), Map.entry('س', Set.of("S", "C")), Map.entry('ش', Set.of("CH", "SH")),
             Map.entry('ص', Set.of("S", "C")), Map.entry('ض', Set.of("D", "DH")), Map.entry('ط', Set.of("T")),
-            Map.entry('ظ', Set.of("D", "DH", "Z")), Map.entry('غ', Set.of("GH", "G")), Map.entry('ف', Set.of("F")),
+            Map.entry('ظ', Set.of("D", "DH", "Z")), Map.entry('غ', Set.of("GH", "G")), Map.entry('ف', Set.of("F", "PH")),
             Map.entry('ق', Set.of("K", "Q", "G")), Map.entry('ك', Set.of("K", "C", "G")), Map.entry('ڭ', Set.of("G")),
             Map.entry('گ', Set.of("G")), Map.entry('ل', Set.of("L")), Map.entry('م', Set.of("M")),
             Map.entry('ن', Set.of("N")), Map.entry('ه', Set.of("H")), Map.entry('و', Set.of("OU", "O", "U", "W")),
@@ -154,14 +154,14 @@ final class Translitteration {
 
     private static final Set<Character> VOYELLE_ARABE = Set.of('ا', 'و', 'ي');
 
-    /** Le nom latin en sons : KH, GH, CH, SH, TH, DH, DJ et OU comptent pour un ; lettres doublees une fois. */
+    /** Le nom latin en sons : KH, GH, CH, SH, TH, DH, DJ, OU et PH (MUSTAPHA) comptent pour un ; lettres doublees une fois. */
     static List<String> sonsLatins(String latin) {
         String l = LecteurRecto.latin(latin).toUpperCase().replaceAll("[^A-Z]", "");
         List<String> res = new ArrayList<>();
         for (int i = 0; i < l.length();) {
             String deux = i + 2 <= l.length() ? l.substring(i, i + 2) : "";
             String son = switch (deux) {
-                case "KH", "GH", "CH", "SH", "TH", "DH", "DJ", "OU" -> deux;
+                case "KH", "GH", "CH", "SH", "TH", "DH", "DJ", "OU", "PH" -> deux;
                 default -> l.substring(i, i + 1);
             };
             i += son.length();

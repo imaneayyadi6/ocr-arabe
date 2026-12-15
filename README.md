@@ -46,12 +46,24 @@ ne correspond, le champ est **vide** et l'alerte « Nom ou prenom en arabe non c
 manuellement » est renvoyée. Les alertes ne contiennent jamais de nom.
 
 **Correction avec la liste des noms connus** (`src/main/resources/noms-connus/prenoms.txt` et `noms.txt`, environ
-600 prénoms et noms marocains courants, un par ligne). Une lecture arabe qui diffère d'**une lettre** (point,
+700 prénoms et noms marocains courants, un par ligne). Une lecture arabe qui diffère d'**une lettre** (point,
 hamza, ى, lettre sautée) d'un nom de la liste qui se prononce comme le nom français est remplacée par ce nom
 (`سناع` -> `سناء`, `هذي` -> `هدى`, `يمان` -> `إيمان`) ; statut `CORRIGE_PAR_LISTE`. On part toujours de ce qui
 est lu sur l'image : sans lecture, rien n'est inventé ; un nom de la liste n'est pas touché ; un nom rare absent
 de la liste reste tel que lu ; une lettre lue n'est jamais effacée ; deux noms aussi proches : pas de
 correction. Pour couvrir plus de noms, ajoutez-les aux fichiers (une ligne chacun, écrits comme sur la CIN).
+
+**Choix par score parmi les noms possibles.** Le modèle arabe donne, pour chaque position de la ligne, la
+probabilité de chaque lettre ; la lecture ordinaire ne garde que la plus probable. Pour un nom français donné
+(`IMANE`), les noms de la liste qui se prononcent pareil (`إيمان`, `أيمن`…) sont notés sur ces probabilités, et
+le plus probable est pris : si le modèle hésitait entre `ا` et `إ`, ou sur un point, la bonne écriture l'emporte
+même quand la lecture a donné l'autre. Garde-fous : un nom n'est pris que s'il est assez probable sur l'image ;
+deux noms presque aussi probables (`نبيل` / `نبيلة`) : pas de choix ; une lettre bien lue n'est jamais effacée
+(`الحدادي` ne devient pas `الحداد`) ; un nom rare absent de la liste, nettement mieux vu, est gardé.
+
+**Ligne arabe non trouvée :** la bande à côté du nom français est relue à plusieurs hauteurs (sur l'ancien
+modèle, le nom arabe est imprimé plus haut) et s'arrête avant la photo ; si un nom manque encore, la colonne de
+droite est agrandie deux fois et les lignes y sont cherchées de nouveau.
 
 **Test sur 8 photos de CIN** (nouveau et ancien modèle, photos de téléphone, captures, scans ; images gardées
 en local, jamais commitées) : CIN 8/8 ; prénom et nom en français 7/8 ; prénom arabe 6/8, nom arabe 5/8 ; les
@@ -59,6 +71,10 @@ champs arabes manquants (3) sont **vides avec alerte** (ligne non détectée ou 
 Environ **1 seconde par carte** sur processeur. La carte restante est un spécimen qui imprime le nom au-dessus du
 prénom : nom et prénom y sont inversés, en français comme en arabe (la règle « prénom = 1re ligne » est celle
 des vraies cartes).
+
+**Test sur 60 cartes fictives** (20 cartes, chacune nette, grise et floue, et photographiée penchée) : prénom
+arabe exact 60/60, nom arabe exact 57/60 (3 avec un espace en trop dans le nom, par ex. `بو هلال`), **aucun nom
+arabe faux**, environ 1 seconde par carte. Avant le choix par score : 56/60 et 55/60, 6 champs vides.
 
 **Limites connues :** l'orthographe exacte (hamza, ى) est à vérifier par l'agent ; une ligne arabe que le
 détecteur ne voit pas (petite police de l'ancien modèle, photo floue) donne un champ vide.
