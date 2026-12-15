@@ -82,17 +82,12 @@ class NomsConnusTest {
         assertThat(NomsConnus.distance("سعيد", "سعيد")).isZero();
     }
 
-    private static LecteurRectoVl.Ligne ligne(String vl, String secondAvis) {
-        return new LecteurRectoVl.Ligne(new BlocTexte(vl, 1.0, 0, 0, 10, 10), secondAvis);
-    }
-
-    private static final Function<String, List<LecteurRectoVl.Lecture>> SANS_BANDE = latin -> List.of();
+    private static final Function<String, List<LecteurNomsArabes.Lecture>> SANS_BANDE = latin -> List.of();
 
     @Test
     void controle_corrige_le_prenom_lu_avec_un_point_en_trop() {
         LectureRecto lue = new LectureRecto("U1234567", "TAHIRI", "HOUDA", "الطاهري", "هذي");
-        LectureRecto r = LecteurRectoVl.controler(lue,
-                List.of(ligne("هذي", "هذي"), ligne("الطاهري", "الطاهري")), SANS_BANDE, LISTE);
+        LectureRecto r = LecteurNomsArabes.controler(lue, List.of("هذي", "الطاهري"), SANS_BANDE, LISTE);
         assertThat(r.prenomArabe()).isEqualTo("هدى");
         assertThat(r.nomArabe()).isEqualTo("الطاهري");
         assertThat(r.controleArabe()).isEqualTo(ControleArabe.CORRIGE_PAR_LISTE);
@@ -102,9 +97,9 @@ class NomsConnusTest {
     void controle_rattrape_une_lecture_qui_ne_se_prononcait_plus_comme_le_francais() {
         // "نييل" (ب lu ي) ne se prononce pas NABIL : sans liste le champ resterait vide
         LectureRecto lue = new LectureRecto("U1234567", "DRISSI", "NABIL", "الدريسي", "نييل");
-        List<LecteurRectoVl.Ligne> lignes = List.of(ligne("نييل", null), ligne("الدريسي", "الدريسي"));
-        assertThat(LecteurRectoVl.controler(lue, lignes, SANS_BANDE).prenomArabe()).isNull();
-        LectureRecto r = LecteurRectoVl.controler(lue, lignes, SANS_BANDE, LISTE);
+        List<String> lignes = List.of("نييل", "الدريسي");
+        assertThat(LecteurNomsArabes.controler(lue, lignes, SANS_BANDE).prenomArabe()).isNull();
+        LectureRecto r = LecteurNomsArabes.controler(lue, lignes, SANS_BANDE, LISTE);
         assertThat(r.prenomArabe()).isEqualTo("نبيل");
         assertThat(r.controleArabe()).isEqualTo(ControleArabe.CORRIGE_PAR_LISTE);
     }
@@ -112,8 +107,7 @@ class NomsConnusTest {
     @Test
     void controle_ne_touche_pas_un_nom_confirme_de_la_liste() {
         LectureRecto lue = new LectureRecto("U1234567", "EL ALAMI", "ZAINEB", "العلمي", "زينب");
-        LectureRecto r = LecteurRectoVl.controler(lue,
-                List.of(ligne("زينب", "زينب"), ligne("العلمي", "العلمي")), SANS_BANDE, LISTE);
+        LectureRecto r = LecteurNomsArabes.controler(lue, List.of("زينب", "العلمي"), SANS_BANDE, LISTE);
         assertThat(r.prenomArabe()).isEqualTo("زينب");
         assertThat(r.controleArabe()).isEqualTo(ControleArabe.CONFIRME);
     }

@@ -2,7 +2,7 @@
 
 Service autonome qui lit une CIN marocaine à partir d'une photo ou d'un scan :
 
-- **recto** : numéro de CIN, nom et prénom en français, et nom et prénom en arabe (avec PaddleOCR-VL, voir plus bas) ;
+- **recto** : numéro de CIN, nom et prénom en français, et nom et prénom en arabe (modèles PaddleOCR, voir plus bas) ;
 - **verso** : zone MRZ (numéro de CIN, nom, prénom, avec contrôle des chiffres de vérification).
 
 Aucune image n'est conservée, et ni CIN ni nom n'apparaissent dans les logs. Le résultat est toujours à relire par une personne.
@@ -20,123 +20,48 @@ Aucune image n'est conservée, et ni CIN ni nom n'apparaissent dans les logs. Le
   |---|---|---|
   | `det.onnx` | Détection des zones de texte | `4D97C44A20D30A81AAD087D6A396B08F786C4635742AFC391F6621F5C6AE78AE` |
   | `rec_latin.onnx` | Reconnaissance du texte latin | `B20BD37C168A570F583AFBC8CD7925603890EFBCDC000A59E22C269D160B5F5A` |
+  | `rec_arabic.onnx` | Reconnaissance du texte arabe (`inference.onnx` de https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx) | `799113EBF267FBE742DEB99EB36E8D42C9DDC5291CEACF92ADD41B4D52A59110` |
+  | `rec_arabic.yml` | Liste des caractères arabes (`inference.yml` du même dépôt) | |
 
   Vérification sous Windows : `Get-FileHash models\*.onnx`
 
-## PaddleOCR-VL (recto, latin et arabe)
+Tout tourne **en Java, sur processeur** (ONNX Runtime et Tess4J sont des dépendances Maven) : aucun
+programme à lancer à côté, pas de GPU nécessaire.
 
-Le recto est lu en priorite par **PaddleOCR-VL 1.6** (Baidu, licence Apache 2.0), un modele vision-langage
-qui lit aussi l'**arabe** (champs `nomArabe` et `prenomArabe`). Le backend reste 100 % Java :
+## Lecture du recto
 
-1. le detecteur PaddleOCR (`det.onnx`, en Java via ONNX Runtime) trouve chaque ligne de texte ;
-2. chaque ligne est envoyee a PaddleOCR-VL, servi en local par **llama-server** (llama.cpp, programme
-   C++ comme Tesseract), via HTTP sur `127.0.0.1` ;
-3. les regles de mise en page Java retrouvent CIN, nom, prenom (et l'ordre nom/prenom du modele de carte).
+1. le détecteur PaddleOCR (`det.onnx`) trouve chaque ligne de texte ;
+2. le modèle latin (`rec_latin.onnx`) lit les lignes ; les règles de mise en page retrouvent la CIN (en bas
+   à gauche, ou sous la photo à droite sur l'ancien modèle), le prénom (1re ligne) et le nom (2e ligne),
+   alignés sur « Né(e) le » ;
+3. le modèle arabe (`rec_arabic.onnx`) lit les lignes de la colonne de droite (champs `nomArabe` et `prenomArabe`).
 
-Si le serveur ne repond pas, le recto est lu comme avant (PaddleOCR classique, puis Tesseract), sans erreur.
-
-**Installation (Windows, GPU NVIDIA conseille) :**
-
-- llama.cpp, **version b13083** (celle avec laquelle tout a ete teste ; une autre version peut se comporter
-  differemment avec ce modele) : page https://github.com/ggml-org/llama.cpp/releases/tag/b13083, archives
-  `llama-b13083-bin-win-cuda-12.4-x64.zip` **et** `cudart-llama-bin-win-cuda-12.4-x64.zip`, dezippees toutes
-  les deux dans `%USERPROFILE%\tools\llama.cpp` (il faut un GPU NVIDIA avec un pilote recent) ;
-  sans GPU NVIDIA : `llama-b13083-bin-win-cpu-x64.zip` seule.
-  Verification : `& "$env:USERPROFILE\tools\llama.cpp\llama-server.exe" --version` affiche `build 13083`.
-- modele officiel : `PaddleOCR-VL-1.6-GGUF.gguf` et `PaddleOCR-VL-1.6-GGUF-mmproj.gguf` depuis
-  https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF, dans `models/paddleocr-vl/` (1,7 Go, non commite).
-
-  | Fichier | SHA-256 |
-  |---|---|
-  | `PaddleOCR-VL-1.6-GGUF.gguf` | `F3AE46EC885050ACF4B3D31944431E1FD90D50664FB09126AF4A3C050BA14EE8` |
-  | `PaddleOCR-VL-1.6-GGUF-mmproj.gguf` | `204D757D7610D9B3FAAB10D506D69E5B244E32BF765E2BAB2D0167E65E0A058A` |
-
-**Lancement**, depuis la racine du projet, dans un terminal a part, **avant** le service :
-
-```
-powershell -ExecutionPolicy Bypass -File .\scripts\start-paddleocr-vl.ps1
-```
-
-(`-ExecutionPolicy Bypass` evite l'erreur « l'execution de scripts est desactivee sur ce systeme », frequente
-sous Windows ; elle ne vaut que pour cette commande.) Le serveur est pret quand
-http://127.0.0.1:8090/health repond `{"status":"ok"}` (le chargement du modele prend quelques secondes).
-
-**Linux / macOS (non teste)** : sur la meme page b13083, prendre `llama-b13083-bin-ubuntu-x64.tar.gz` (Linux,
-processeur), ou `llama-b13083-bin-ubuntu-cuda-12.8-x64.tar.gz` **et** `cudart-llama-b13083-bin-ubuntu-cuda-12.8-x64.tar.gz`
-(Linux, GPU NVIDIA), ou `llama-b13083-bin-macos-arm64.tar.gz` (Mac Apple Silicon). Puis, depuis la racine du
-projet, lancer avec le `llama-server` de l'archive la meme commande que le script :
-
-```
-llama-server -m models/paddleocr-vl/PaddleOCR-VL-1.6-GGUF.gguf \
-  --mmproj models/paddleocr-vl/PaddleOCR-VL-1.6-GGUF-mmproj.gguf \
-  --host 127.0.0.1 --port 8090 --temp 0 -ngl 99 -np 4 -c 8192
-```
-
-**Vitesse :** mesuree sur un portable avec GPU NVIDIA RTX 4060 (8 Go) : 1,5 a 4 secondes par carte. Sans GPU
-NVIDIA, ca marche aussi mais plus lentement ; la duree sur processeur seul n'a pas ete mesuree. Au-dela de
-`OCR_VL_TIMEOUT_MS` (30 s par ligne par defaut), le recto est lu par PaddleOCR classique, sans les noms arabes.
-
-Au demarrage du service, la ligne `PaddleOCR-VL configure : http://127.0.0.1:8090` doit apparaitre, et chaque
-lecture du recto journalise `Lecture recto (paddleocr-vl)`.
-
-**Controle des noms en arabe :** chaque ligne arabe lue par PaddleOCR-VL est relue par le modele arabe officiel
-de PaddleOCR (`models/rec_arabic.onnx` + `models/rec_arabic.yml`, en Java via ONNX Runtime), et un nom arabe
-n'est renvoye **que s'il s'ecrit comme le nom en francais de la carte, lettre par lettre** : خ = KH, ش = CH,
-ك = K, C ou G, ي = I, Y ou E, و = OU, O ou U, l'article ال = EL, E ou rien (`الوزاني` = `OUAZZANI`) ; les
-voyelles courtes francaises peuvent etre sautees. `كديجة` est refuse pour `KHADIJA`, `ابوب` pour `AYOUB`, `يلي` pour
-`LAILA`. Les deux lectures d'accord donnent `CONFIRME` ; une
-seule qui correspond suffit. Chaque nom arabe va dans le champ du nom francais auquel il correspond (jamais
-selon l'ordre des lignes). Si le detecteur n'a pas trouve la ligne arabe (photo floue, penchee) ou l'a coupee,
-la bande ou elle est imprimee, a cote du nom francais, est relue. Si rien ne correspond, le champ est **vide**
-et l'alerte « Nom ou prenom en arabe non confirme : saisissez-le manuellement » est renvoyee.
-
-Test sur une vraie carte degradee (12 versions : gris, noir et blanc, flou leger/moyen/fort, penchee de -10 a
-20 degres, combinaisons) : CIN, nom et prenom en francais 12/12, prenom arabe 12/12, nom arabe 8/12 et vide
-avec alerte sur les 4 autres (flou moyen ou fort, penchee 5 degres, gris + flou + penchee). **Aucune valeur fausse.**
-
-Test sur 60 cartes fictives (20 noms marocains x 3 versions : nette, gris + flou + JPEG, photo penchee sur une
-table) : CIN, nom et prenom en francais 60/60 ; prenom arabe 50/60, nom arabe 57/60. Les 13 autres sont le bon nom
-avec une difference d'orthographe que les deux modeles font : hamza absente (`انس` pour `أنس`, `الياس` pour `إلياس`),
-`ي` pour `ى` en fin de mot (`سلمي` pour `سلمى`), ou un `ي` manquant (`الشرابي` pour `الشرايبي`). **Limite :**
-l'orthographe exacte (hamza, ى) est a verifier par l'agent.
+**Contrôle des noms en arabe :** un nom arabe n'est renvoyé **que s'il s'écrit comme le nom en français de la
+carte, lettre par lettre** : خ = KH, ش = CH, ك = K, C ou G, ي = I, Y ou E, و = OU, O ou U, l'article ال = EL, E,
+L ou rien (`الوزاني` = `OUAZZANI`, `العمراني` = `LAMRANI`) ; les voyelles courtes françaises peuvent être
+sautées. `كديجة` est refusé pour `KHADIJA`, `ابوب` pour `AYOUB`. Chaque nom arabe va dans le champ du nom
+français auquel il correspond (jamais selon l'ordre des lignes). Si le détecteur n'a pas trouvé la ligne arabe
+(photo floue, penchée) ou l'a coupée, la bande où elle est imprimée, à côté du nom français, est relue. Si rien
+ne correspond, le champ est **vide** et l'alerte « Nom ou prenom en arabe non confirme : saisissez-le
+manuellement » est renvoyée. Les alertes ne contiennent jamais de nom.
 
 **Correction avec la liste des noms connus** (`src/main/resources/noms-connus/prenoms.txt` et `noms.txt`, environ
-600 prenoms et noms marocains courants, un par ligne). Une lecture arabe qui differe d'**une lettre** (point,
-hamza, ى, lettre sautee) d'un nom de la liste qui se prononce comme le nom francais est remplacee par ce nom
-(`سناع` -> `سناء`, `هذي` -> `هدى`, `يمان` -> `إيمان`, `انس` -> `أنس`) ; statut `CORRIGE_PAR_LISTE`. On part toujours
-de ce qui est lu sur l'image : sans lecture, rien n'est invente ; un nom de la liste n'est pas touche ; un nom
-rare absent de la liste reste tel que lu ; une lettre lue n'est jamais effacee (sinon `أمنية` deviendrait `منية`) ;
-deux noms aussi proches : pas de correction. Pour couvrir plus de
-noms, ajoutez-les aux fichiers (une ligne chacun, ecrits comme sur la CIN).
+600 prénoms et noms marocains courants, un par ligne). Une lecture arabe qui diffère d'**une lettre** (point,
+hamza, ى, lettre sautée) d'un nom de la liste qui se prononce comme le nom français est remplacée par ce nom
+(`سناع` -> `سناء`, `هذي` -> `هدى`, `يمان` -> `إيمان`) ; statut `CORRIGE_PAR_LISTE`. On part toujours de ce qui
+est lu sur l'image : sans lecture, rien n'est inventé ; un nom de la liste n'est pas touché ; un nom rare absent
+de la liste reste tel que lu ; une lettre lue n'est jamais effacée ; deux noms aussi proches : pas de
+correction. Pour couvrir plus de noms, ajoutez-les aux fichiers (une ligne chacun, écrits comme sur la CIN).
 
-Test a l'aveugle (30 noms jamais utilises, 90 cartes, liste ecrite avant le choix des noms), sans puis avec la
-liste : prenom arabe exact 65 -> 83/90, faux 6 -> 1 ; nom arabe exact 75 -> 80/90, faux 0 -> 0. Les noms absents
-de la liste ne changent pas (aucun abime).
+**Test sur 8 photos de CIN** (nouveau et ancien modèle, photos de téléphone, captures, scans ; images gardées
+en local, jamais commitées) : CIN 8/8 ; prénom et nom en français 7/8 ; prénom arabe 6/8, nom arabe 5/8 ; les
+champs arabes manquants (3) sont **vides avec alerte** (ligne non détectée ou mal lue), **aucun nom arabe faux**.
+Environ **1 seconde par carte** sur processeur. La carte restante est un spécimen qui imprime le nom au-dessus du
+prénom : nom et prénom y sont inversés, en français comme en arabe (la règle « prénom = 1re ligne » est celle
+des vraies cartes).
 
-Ensuite, l'alif peut s'ecrire OU (`أسامة` = OUSSAMA) et l'article ال peut s'ecrire L seul (`العمراني` = LAMRANI,
-`العروسي` = LAAROUSSI). Nouveau test a l'aveugle (25 autres noms, 75 cartes, dont 11 noms de famille en L) :
-CIN et prenom en francais 75/75, nom en francais 72/75 ; prenom arabe exact 71/75, vide 4, faux 0 ; nom arabe
-exact 69/75, orthographe 2, vide 3, faux 1 (`فكر` lu pour `فاكر` sur une photo penchee).
-
-Puis : la voyelle du debut peut ne pas s'ecrire en francais (`إدريس` = DRISS, `إبراهيم` = BRAHIM) ; une CIN dont
-la lettre `I` est lue comme le chiffre `1` (`1975411`) est reconnue (`I975411`, seulement 7 ou 8 chiffres seuls,
-jamais le CAN de 6 chiffres) ; et le **nom et le prenom en francais sont relus par le modele latin** de
-PaddleOCR (`rec_latin.onnx`). PaddleOCR-VL change parfois une lettre (`OUDGHIRE` pour `OUDGHIRI`, `EL OUAF` pour
-`EL OUAFI`) : si les deux lectures different, la valeur de PaddleOCR-VL est gardee et l'alerte « Nom en francais a
-verifier : lu "OUDGHIRE", seconde lecture "OUDGHIRI" » est renvoyee. Test a l'aveugle (20 autres noms, 60 cartes) :
-CIN 57/60 (les 3 autres : `I` lu `1`, d'ou la regle ci-dessus, ajoutee apres ce test), prenom et nom en
-francais 60/60 sans fausse alerte ; prenom arabe 59/60 (1 vide), nom arabe 56/60
-(3 vides, 1 faux : `لهلالي` pour `الهلالي`). Les deux noms francais mal lus avant (`OUDGHIRI`, `EL OUAFI`) donnent
-l'alerte sur leurs 6 cartes.
-
-| Fichier | Source | SHA-256 |
-|---|---|---|
-| `rec_arabic.onnx` | `inference.onnx` de https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx | `799113EBF267FBE742DEB99EB36E8D42C9DDC5291CEACF92ADD41B4D52A59110` |
-| `rec_arabic.yml` | `inference.yml` du meme depot (liste des caracteres) | |
-
-**Limites connues :** un modele VL peut inventer du texte sur une zone sans texte (photo, embleme) : ces zones
-sont ecartees et une reponse de plusieurs lignes pour une seule ligne est ignoree. PaddleOCR-VL lit parfois mal
-les prenoms arabes tres courts (une lettre confondue) : le controle croise vide alors le champ.
+**Limites connues :** l'orthographe exacte (hamza, ى) est à vérifier par l'agent ; une ligne arabe que le
+détecteur ne voit pas (petite police de l'ancien modèle, photo floue) donne un champ vide.
 
 ## Lancer en local
 
@@ -148,18 +73,17 @@ mvn spring-boot:run
 
 Dans un IDE, lancer `OcrServiceApplication` avec la racine du projet comme dossier de travail, sinon `./models` ne sera pas trouvé.
 
-Le service écoute sur le port **8087**. Au démarrage, ces quatre lignes doivent apparaître :
+Le service écoute sur le port **8087**. Au démarrage, ces trois lignes doivent apparaître :
 
 ```
 Moteur OCR pret : tessdata=..., langue=eng
 Moteur PaddleOCR pret : ...
 Modele arabe PaddleOCR pret : controle croise des noms en arabe actif
-PaddleOCR-VL configure : http://127.0.0.1:8090
 ```
 
 > **Attention :** si les modèles PaddleOCR ne sont pas trouvés, le service démarre quand même et lit le recto avec Tesseract, **sans erreur**, et beaucoup moins bien. Avant toute mesure, vérifiez que la ligne `Moteur PaddleOCR pret` est bien présente.
 >
-> De même, `PaddleOCR-VL configure` dit seulement que l'adresse est réglée, pas que le serveur tourne : s'il est arrêté, le recto est lu par PaddleOCR classique, **sans noms arabes et sans erreur**. Lancez donc `start-paddleocr-vl.ps1` avant le service, et vérifiez que chaque lecture journalise `Lecture recto (paddleocr-vl)`.
+> De même, sans la ligne `Modele arabe PaddleOCR pret`, le recto est lu **sans noms arabes et sans erreur** : vérifiez que `models/rec_arabic.onnx` et `models/rec_arabic.yml` sont présents.
 
 ## Endpoints
 
@@ -206,8 +130,6 @@ Les erreurs sont renvoyées au format ProblemDetail (RFC 9457) : 400 (requête i
 | `OCR_TESSDATA` | `C:/Program Files/Tesseract-OCR/tessdata` | Dossier de `eng.traineddata` |
 | `OCR_PADDLE_DOSSIER` | `./models` | Dossier des modèles ONNX |
 | `OCR_PADDLE_COTEMAX` | `960` | Plus grand côté de l'image donnée à la détection |
-| `OCR_VL_URL` | `http://127.0.0.1:8090` | Serveur PaddleOCR-VL (llama-server), local uniquement ; vide = désactivé |
-| `OCR_VL_TIMEOUT_MS` | `30000` | Temps maximum d'une lecture par PaddleOCR-VL |
 | `OCR_LANGUE` | `eng` | Langue Tesseract |
 | `OCR_BUDGET_MS` | `6000` | Temps maximum de lecture d'une carte |
 | `OCR_LECTURES_SIMULTANEES` | `4` | Lectures en parallèle avant de répondre 503 |

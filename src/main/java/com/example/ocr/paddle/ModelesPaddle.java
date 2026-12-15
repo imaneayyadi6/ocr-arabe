@@ -32,7 +32,6 @@ public class ModelesPaddle implements DisposableBean {
     static final String DETECTION = "det.onnx";
     static final String LATIN = "rec_latin.onnx";
     static final String ARABE = "rec_arabic.onnx";
-    private static final double COLONNE_ARABE = 0.6;
     private static final int HAUTEUR_MIN = 8;
     private static final double MARGE_LONG = 0.6;
     private static final double MARGE_TRAVERS = 0.25;
@@ -90,7 +89,7 @@ public class ModelesPaddle implements DisposableBean {
     }
 
     /**
-     * Lit une ligne deja decoupee avec le modele arabe de PaddleOCR (second avis sur PaddleOCR-VL).
+     * Lit une ligne deja decoupee avec le modele arabe de PaddleOCR (noms en arabe).
      *
      * @throws MoteurOcrException modele absent ou en erreur
      */
@@ -107,8 +106,7 @@ public class ModelesPaddle implements DisposableBean {
     }
 
     /**
-     * Lit une ligne deja decoupee avec le modele latin de PaddleOCR (second avis sur PaddleOCR-VL
-     * pour le nom et le prenom en francais).
+     * Lit une ligne deja decoupee avec le modele latin de PaddleOCR.
      *
      * @throws MoteurOcrException modele absent ou en erreur
      */
@@ -161,13 +159,11 @@ public class ModelesPaddle implements DisposableBean {
         BufferedImage carte = carte(image, retouche);
         try {
             List<Boite> boites = detecter(carte);
-            int gauche = boites.stream().mapToInt(Boite::x1).min().orElse(0);
-            int droite = boites.stream().mapToInt(Boite::x2).max().orElse(0);
-            double limiteColonne = gauche + COLONNE_ARABE * (droite - gauche);
             List<BlocTexte> blocs = new ArrayList<>(boites.size());
             for (Boite b : boites) {
-                // la colonne arabe et les tout petits blocs ne servent pas : on ne les lit pas
-                if (b.x1() > limiteColonne || b.y2() - b.y1() < HAUTEUR_MIN) {
+                // les tout petits blocs ne servent pas : on ne les lit pas. La colonne de droite est
+                // lue aussi : la CIN de l'ancien modele est sous la photo, a droite
+                if (b.y2() - b.y1() < HAUTEUR_MIN) {
                     blocs.add(new BlocTexte("", 0, b.x1(), b.y1(), b.x2(), b.y2()));
                     continue;
                 }
@@ -182,7 +178,7 @@ public class ModelesPaddle implements DisposableBean {
 
     /**
      * Toutes les lignes de texte de la carte (colonne arabe comprise), decoupees et remises a
-     * plat, sans les lire : pour un lecteur externe comme PaddleOCR-VL. Du haut vers le bas.
+     * plat, sans les lire. Du haut vers le bas.
      */
     public List<ZoneTexte> zones(BufferedImage image) {
         return decouper(image).zones();
@@ -199,8 +195,7 @@ public class ModelesPaddle implements DisposableBean {
             double epaisseurLigne = mediane(boites.stream().mapToInt(ModelesPaddle::epaisseur).toArray());
             List<ZoneTexte> zones = new ArrayList<>();
             for (Boite b : boites) {
-                // une zone epaisse dans les deux sens (photo, embleme) n'est pas une ligne de texte :
-                // un modele VL y "lirait" du texte invente
+                // une zone epaisse dans les deux sens (photo, embleme) n'est pas une ligne de texte
                 boolean pave = epaisseur(b) > PAVE_MAX * epaisseurLigne;
                 if (b.y2() - b.y1() >= HAUTEUR_MIN && !pave) {
                     zones.add(new ZoneTexte(avecMarge(carte, b), b.x1(), b.y1(), b.x2(), b.y2(), b));

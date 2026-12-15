@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 
 /**
  * Listes de prenoms et de noms marocains courants ({@code noms-connus/*.txt}), pour corriger une
- * lecture arabe a une lettre pres : PaddleOCR-VL lit les lettres une par une et se trompe sur un
+ * lecture arabe a une lettre pres : le modele arabe lit les lettres une par une et se trompe sur un
  * point ou une hamza ({@code سناع} pour {@code سناء}, {@code هذي} pour {@code هدى}, {@code يمان} pour
  * {@code إيمان}). Le nom en francais seul ne peut pas trancher (S = س ou ص, D = د ou ذ).
  * <p>

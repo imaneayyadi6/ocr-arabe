@@ -7,8 +7,8 @@ import com.example.ocr.service.StatutLecture;
  * Reponse de {@code POST /cin/recto}. Chaque champ est null s'il n'a pas pu
  * etre lu.
  *
- * @param nomArabe    nom en arabe (lu seulement par PaddleOCR-VL), ou null
- * @param prenomArabe prenom en arabe (lu seulement par PaddleOCR-VL), ou null
+ * @param nomArabe    nom en arabe (modele arabe de PaddleOCR, controle avec le nom en francais), ou null
+ * @param prenomArabe prenom en arabe (modele arabe de PaddleOCR, controle avec le nom en francais), ou null
  * @param statut      A_VERIFIER (au moins un champ lu) ou ILLISIBLE
  */
 public record CinRectoResponse(

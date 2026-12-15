@@ -6,9 +6,10 @@ import java.io.IOException;
 import javax.imageio.ImageIO;
 import com.example.ocr.dto.response.CinRectoResponse;
 import com.example.ocr.engine.MoteurOcrException;
+import com.example.ocr.recto.ControleArabe;
+import com.example.ocr.recto.LecteurNomsArabes;
 import com.example.ocr.recto.LecteurRecto;
 import com.example.ocr.recto.LecteurRectoPaddle;
-import com.example.ocr.recto.LecteurRectoVl;
 import com.example.ocr.recto.LectureRecto;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,12 +21,14 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** Ordre des moteurs du recto : PaddleOCR-VL, puis PaddleOCR classique, puis Tesseract. Donnees fictives. */
+/** Ordre des moteurs du recto : PaddleOCR (ONNX) puis les noms en arabe, sinon Tesseract. Donnees fictives. */
 class CinRectoServiceImplTest {
+
+    private static final LectureRecto FRANCAIS = new LectureRecto("U1234567", "EL ALAMI", "ZAINEB");
 
     private LecteurRecto tesseract;
     private LecteurRectoPaddle paddle;
-    private LecteurRectoVl vl;
+    private LecteurNomsArabes arabe;
     private CinRectoServiceImpl service;
     private byte[] png;
 
@@ -33,17 +36,20 @@ class CinRectoServiceImplTest {
     void preparer() throws IOException {
         tesseract = mock(LecteurRecto.class);
         paddle = mock(LecteurRectoPaddle.class);
-        vl = mock(LecteurRectoVl.class);
-        service = new CinRectoServiceImpl(tesseract, paddle, vl);
+        arabe = mock(LecteurNomsArabes.class);
+        service = new CinRectoServiceImpl(tesseract, paddle, arabe);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(40, 25, BufferedImage.TYPE_INT_RGB), "png", out);
         png = out.toByteArray();
     }
 
     @Test
-    void paddleocr_vl_lit_le_recto_avec_l_arabe() {
-        when(vl.disponible()).thenReturn(true);
-        when(vl.lire(any())).thenReturn(new LectureRecto("U1234567", "EL ALAMI", "ZAINEB", "العلمي", "زينب"));
+    void paddleocr_lit_le_francais_puis_le_modele_arabe_les_noms_en_arabe() {
+        when(paddle.disponible()).thenReturn(true);
+        when(paddle.lire(any())).thenReturn(FRANCAIS);
+        when(arabe.disponible()).thenReturn(true);
+        when(arabe.completer(any(), any())).thenReturn(new LectureRecto("U1234567", "EL ALAMI", "ZAINEB",
+                "العلمي", "زينب", ControleArabe.CONFIRME));
 
         CinRectoResponse r = service.lire(png);
 
@@ -51,41 +57,32 @@ class CinRectoServiceImplTest {
         assertThat(r.nomArabe()).isEqualTo("العلمي");
         assertThat(r.prenomArabe()).isEqualTo("زينب");
         assertThat(r.statut()).isEqualTo(StatutLecture.A_VERIFIER);
-        verify(paddle, never()).lire(any());
+        assertThat(r.alertes()).containsExactly(CinRectoServiceImpl.A_RELIRE);
+        verify(tesseract, never()).lire(any());
     }
 
     @Test
-    void noms_arabes_en_desaccord_l_agent_est_prevenu() {
-        when(vl.disponible()).thenReturn(true);
-        when(vl.lire(any())).thenReturn(new LectureRecto("U1234567", "EL ALAMI", "ZAINEB", "العلمي", null,
-                com.example.ocr.recto.ControleArabe.DESACCORD));
+    void noms_arabes_en_desaccord_l_agent_est_prevenu_sans_nom_dans_l_alerte() {
+        when(paddle.disponible()).thenReturn(true);
+        when(paddle.lire(any())).thenReturn(FRANCAIS);
+        when(arabe.disponible()).thenReturn(true);
+        when(arabe.completer(any(), any())).thenReturn(new LectureRecto("U1234567", "EL ALAMI", "ZAINEB",
+                "العلمي", null, ControleArabe.DESACCORD));
 
         CinRectoResponse r = service.lire(png);
 
         assertThat(r.prenomArabe()).isNull();
         assertThat(r.alertes()).contains(CinRectoServiceImpl.ARABE_NON_CONFIRME)
-                .doesNotContain(CinRectoServiceImpl.ARABE_A_RELIRE);
+                .doesNotContain(CinRectoServiceImpl.ARABE_A_RELIRE)
+                .noneMatch(a -> a.contains("ZAINEB") || a.contains("ALAMI"));
     }
 
     @Test
-    void nom_francais_lu_differemment_par_le_second_modele_l_agent_est_prevenu() {
-        when(vl.disponible()).thenReturn(true);
-        when(vl.lire(any())).thenReturn(new LectureRecto("U1234567", "OUDGHIRE", "KAMAL", "الودغيري", "كمال",
-                com.example.ocr.recto.ControleArabe.CONFIRME, "OUDGHIRI", null));
-
-        CinRectoResponse r = service.lire(png);
-
-        assertThat(r.nom()).isEqualTo("OUDGHIRE");
-        assertThat(r.alertes()).contains("Nom en francais a verifier : lu \"OUDGHIRE\", seconde lecture \"OUDGHIRI\"")
-                .noneMatch(a -> a.startsWith("Prenom en francais"));
-    }
-
-    @Test
-    void serveur_paddleocr_vl_en_panne_on_repasse_par_paddleocr_classique() {
-        when(vl.disponible()).thenReturn(true);
-        when(vl.lire(any())).thenThrow(new MoteurOcrException("panne simulee", null));
+    void modele_arabe_en_erreur_le_francais_reste() {
         when(paddle.disponible()).thenReturn(true);
-        when(paddle.lire(any())).thenReturn(new LectureRecto("U1234567", "EL ALAMI", "ZAINEB"));
+        when(paddle.lire(any())).thenReturn(FRANCAIS);
+        when(arabe.disponible()).thenReturn(true);
+        when(arabe.completer(any(), any())).thenThrow(new MoteurOcrException("panne simulee", null));
 
         CinRectoResponse r = service.lire(png);
 
@@ -94,12 +91,11 @@ class CinRectoServiceImplTest {
     }
 
     @Test
-    void sans_paddleocr_vl_ni_modeles_on_lit_avec_tesseract() {
-        when(vl.disponible()).thenReturn(false);
+    void sans_modeles_paddleocr_on_lit_avec_tesseract() {
         when(paddle.disponible()).thenReturn(false);
         when(tesseract.lire(any())).thenReturn(new LectureRecto(null, null, null));
 
         assertThat(service.lire(png).statut()).isEqualTo(StatutLecture.ILLISIBLE);
-        verify(vl, never()).lire(any());
+        verify(arabe, never()).completer(any(), any());
     }
 }

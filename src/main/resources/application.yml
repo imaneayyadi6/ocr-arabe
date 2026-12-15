@@ -21,11 +21,6 @@ ocr:
   paddle:
     dossier: ${OCR_PADDLE_DOSSIER:./models}
     cote-max: ${OCR_PADDLE_COTEMAX:960}
-  # PaddleOCR-VL (Baidu) servi en local par llama-server (scripts/start-paddleocr-vl.ps1).
-  # Vide = desactive. Si le serveur ne repond pas, le recto est lu par PaddleOCR classique.
-  vl:
-    url: ${OCR_VL_URL:http://127.0.0.1:8090}
-    timeout-ms: ${OCR_VL_TIMEOUT_MS:30000}
   langue: ${OCR_LANGUE:eng}
   budget-ms: ${OCR_BUDGET_MS:6000}
   lectures-simultanees: ${OCR_LECTURES_SIMULTANEES:4}

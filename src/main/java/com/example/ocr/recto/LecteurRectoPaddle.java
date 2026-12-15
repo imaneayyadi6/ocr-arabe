@@ -87,8 +87,7 @@ public class LecteurRectoPaddle {
     }
 
     /**
-     * @param lireCin transforme le texte d'un bloc en numero de CIN, ou null : avec corrections
-     *                des confusions 0/O, 1/I... pour PaddleOCR classique, telle quelle pour PaddleOCR-VL
+     * @param lireCin transforme le texte d'un bloc (colonne de gauche) en numero de CIN, ou null
      */
     static LectureRecto extraire(List<BlocTexte> blocs, Function<String, String> lireCin) {
         if (blocs.isEmpty()) {
@@ -112,7 +111,9 @@ public class LecteurRectoPaddle {
         // On cherche d'abord a gauche, puis sur le reste de la carte (sous l'en-tete).
         String cin = cinDans(blocs.stream().filter(b -> b.x1() < limiteColonne), lireCin);
         if (cin == null) {
-            cin = cinDans(blocs.stream().filter(b -> b.x1() >= limiteColonne && b.y1() > basEntete), lireCin);
+            // a droite, au milieu du texte arabe lu en lettres latines : seulement un numero lu tel quel
+            cin = cinDans(blocs.stream().filter(b -> b.x1() >= limiteColonne && b.y1() > basEntete),
+                    LecteurRectoPaddle::cinExacte);
         }
 
         // Sans en-tete ni date de naissance, on ne sait pas ou sont les noms : mieux vaut rien qu'un faux nom.
@@ -176,7 +177,7 @@ public class LecteurRectoPaddle {
      * L'en-tete arabe ("المملكة المغربية") ou francais ("ROYAUME DU MAROC") suffit : sur une capture
      * d'ecran ou une photo recadree, l'un des deux manque souvent. De meme pour la ligne de
      * naissance : arabe ("مزدادة بتاريخ") ou, a defaut, la date de naissance.
-     * Seul PaddleOCR-VL lit l'arabe : avec PaddleOCR classique la liste est vide.
+     * Il faut des blocs lus par le modele arabe : lus en lettres latines, la liste est vide.
      *
      * @param basEnteteLatin bas de l'en-tete francais, -1 s'il n'a pas ete lu
      * @param hautDateLatin  haut de la ligne de la date de naissance, -1 si elle n'a pas ete lue
@@ -199,10 +200,15 @@ public class LecteurRectoPaddle {
     }
 
     /**
-     * CIN lue par PaddleOCR-VL : le texte est fiable, on ne corrige pas les confusions de lettres,
-     * on accepte 1 ou 2 lettres puis 3 a 8 chiffres (ex. U1234567, K01234567 sur les specimens).
+     * CIN lue telle quelle, sans corriger les confusions de lettres : 1 ou 2 lettres puis 3 a 8
+     * chiffres (ex. U1234567, K01234567 sur les specimens).
      */
     static String cinExacte(String texte) {
+        return cinExacte(texte, true);
+    }
+
+    /** @param iLuUn accepter "1975411" pour "I975411" (texte fiable seulement : sinon un nombre du decor passe) */
+    private static String cinExacte(String texte, boolean iLuUn) {
         String t = LecteurRecto.latin(texte).replaceFirst("^N\\s*[°ºO.]\\s*", " ");
         String[] mots = java.util.Arrays.stream(t.split("[^A-Z0-9]+")).filter(m -> !m.isEmpty()).toArray(String[]::new);
         for (String mot : mots) {
@@ -212,7 +218,7 @@ public class LecteurRectoPaddle {
         }
         // la lettre I (une simple barre) est lue 1 : I975411 devient 1975411. Une CIN commence
         // toujours par une lettre ; 7 ou 8 chiffres (pas le CAN, 6 chiffres), seuls sur la ligne
-        if (mots.length == 1 && I_LU_UN.matcher(mots[0]).matches()) {
+        if (iLuUn && mots.length == 1 && I_LU_UN.matcher(mots[0]).matches()) {
             return "I" + mots[0].substring(1);
         }
         return null;
@@ -220,9 +226,13 @@ public class LecteurRectoPaddle {
 
     private static final Pattern I_LU_UN = Pattern.compile("^1\\d{6,7}$");
 
-    // Le modele confond parfois 0/O, 1/I, 8/B et 5/S : des lettres au debut, des
-    // chiffres apres.
+    // Une CIN lue telle quelle (jusqu'a 8 chiffres) est gardee ; sinon le modele a pu confondre
+    // 0/O, 1/I, 8/B et 5/S : des lettres au debut, des chiffres apres.
     static String normaliserCin(String texte) {
+        String exacte = cinExacte(texte, false);
+        if (exacte != null) {
+            return exacte;
+        }
         String t = LecteurRecto.latin(texte).replaceAll("[^A-Z0-9]", "");
         // sans vraie lettre au debut, c'est une date ou un nombre
         if (t.length() < 2 || t.length() > 8 || !Character.isLetter(t.charAt(0)) && !Character.isLetter(t.charAt(1))) {

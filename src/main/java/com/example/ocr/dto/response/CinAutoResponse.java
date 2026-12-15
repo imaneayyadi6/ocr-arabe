@@ -6,7 +6,7 @@ import com.example.ocr.service.StatutLecture;
 
 /**
  * Reponse de {@code POST /cin/auto}. {@code nomArabe} et {@code prenomArabe} ne sont lus qu'au
- * recto, par PaddleOCR-VL (null sinon).
+ * recto, par le modele arabe de PaddleOCR (null sinon).
  */
 public record CinAutoResponse(
         String face,
