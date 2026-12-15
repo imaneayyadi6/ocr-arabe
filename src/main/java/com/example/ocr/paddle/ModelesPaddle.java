@@ -31,13 +31,17 @@ public class ModelesPaddle implements DisposableBean {
             .renforcer(Cadrage.contraste(img));
     static final String DETECTION = "det.onnx";
     static final String LATIN = "rec_latin.onnx";
-    private static final double COLONNE_ARABE = 0.6;
+    static final String ARABE = "rec_arabic.onnx";
     private static final int HAUTEUR_MIN = 8;
+    private static final double MARGE_LONG = 0.6;
+    private static final double MARGE_TRAVERS = 0.25;
+    private static final double PAVE_MAX = 2.5;
 
     private final int coteMax;
     private final OrtEnvironment env;
     private final OrtSession detection;
     private final Lecteur latin;
+    private final Lecteur arabe;
 
     private record Lecteur(OrtSession session, List<String> dictionnaire) {
     }
@@ -64,9 +68,70 @@ public class ModelesPaddle implements DisposableBean {
             log.warn("Modeles PaddleOCR absents de {} (det.onnx, rec_latin.onnx) : lecture du recto par Tesseract",
                     dossier);
         }
+        Lecteur a = null;
+        if (l != null && Files.isRegularFile(dossier.resolve(ARABE))) {
+            try {
+                a = lecteur(e, dossier.resolve(ARABE));
+                log.info("Modele arabe PaddleOCR pret : controle croise des noms en arabe actif");
+            } catch (OrtException | IOException | RuntimeException ex) {
+                log.warn("Modele arabe PaddleOCR illisible ({}) : noms en arabe sans controle croise", ex.getMessage());
+            }
+        }
         this.env = e;
         this.detection = d;
         this.latin = l;
+        this.arabe = a;
+    }
+
+    /** Vrai si le modele de reconnaissance arabe ({@code rec_arabic.onnx}) est installe. */
+    public boolean arabeDisponible() {
+        return arabe != null;
+    }
+
+    /**
+     * Lit une ligne deja decoupee avec le modele arabe de PaddleOCR (noms en arabe).
+     *
+     * @throws MoteurOcrException modele absent ou en erreur
+     */
+    public LigneLue lireArabe(BufferedImage ligne) {
+        if (arabe == null) {
+            throw new MoteurOcrException("Modele arabe PaddleOCR indisponible", null);
+        }
+        try {
+            Reconnaissance.TexteLu t = lire(arabe, enRgb(ligne));
+            return new LigneLue(ordreDeLecture(t.texte()), t.score());
+        } catch (OrtException ex) {
+            throw new MoteurOcrException("Le modele arabe PaddleOCR n'a pas pu lire la ligne", ex);
+        }
+    }
+
+    /**
+     * Lit une ligne deja decoupee avec le modele latin de PaddleOCR.
+     *
+     * @throws MoteurOcrException modele absent ou en erreur
+     */
+    public LigneLue lireLatin(BufferedImage ligne) {
+        if (latin == null) {
+            throw new MoteurOcrException("Modele latin PaddleOCR indisponible", null);
+        }
+        try {
+            Reconnaissance.TexteLu t = lire(latin, enRgb(ligne));
+            return new LigneLue(t.texte().strip(), t.score());
+        } catch (OrtException ex) {
+            throw new MoteurOcrException("Le modele latin PaddleOCR n'a pas pu lire la ligne", ex);
+        }
+    }
+
+    /**
+     * Le modele arabe rend les lettres dans l'ordre d'affichage (de gauche a droite) : on les remet
+     * dans l'ordre de lecture (de droite a gauche). Prevu pour des lignes tout en arabe (noms).
+     */
+    static String ordreDeLecture(String affiche) {
+        return new StringBuilder(affiche).reverse().toString().strip();
+    }
+
+    /** Texte d'une ligne et confiance moyenne du modele (0 a 1). */
+    public record LigneLue(String texte, double score) {
     }
 
     /** Nettete de la carte, une fois recadree et mise a la taille de lecture. */
@@ -91,25 +156,14 @@ public class ModelesPaddle implements DisposableBean {
         if (!disponible()) {
             throw new MoteurOcrException("Moteur PaddleOCR indisponible", null);
         }
-        BufferedImage rgb = enRgb(image);
-        // on garde la carte seule, remise droite, a une taille fixe : les petites
-        // photos sont agrandies
-        BufferedImage carte = retouche.apply(Cadrage.aLaTaille(Cadrage.redresser(Cadrage.recadrer(rgb)), coteMax));
-        if (log.isDebugEnabled()) {
-            log.debug("[diag paddle] image {}x{} -> carte {}x{}, nettete={}", rgb.getWidth(), rgb.getHeight(),
-                    carte.getWidth(), carte.getHeight(), Math.round(Cadrage.nettete(carte)));
-        }
+        BufferedImage carte = carte(image, retouche);
         try {
-            Detection.Entree e = Detection.preparer(carte, coteMax);
-            float[] proba = executer(detection, e.donnees(), new long[] { 1, 3, e.hauteur(), e.largeur() });
-            List<Boite> boites = Detection.boites(proba, e.hauteur(), e.largeur(), carte.getWidth(), carte.getHeight());
-            int gauche = boites.stream().mapToInt(Boite::x1).min().orElse(0);
-            int droite = boites.stream().mapToInt(Boite::x2).max().orElse(0);
-            double limiteColonne = gauche + COLONNE_ARABE * (droite - gauche);
+            List<Boite> boites = detecter(carte);
             List<BlocTexte> blocs = new ArrayList<>(boites.size());
             for (Boite b : boites) {
-                // la colonne arabe et les tout petits blocs ne servent pas : on ne les lit pas
-                if (b.x1() > limiteColonne || b.y2() - b.y1() < HAUTEUR_MIN) {
+                // les tout petits blocs ne servent pas : on ne les lit pas. La colonne de droite est
+                // lue aussi : la CIN de l'ancien modele est sous la photo, a droite
+                if (b.y2() - b.y1() < HAUTEUR_MIN) {
                     blocs.add(new BlocTexte("", 0, b.x1(), b.y1(), b.x2(), b.y2()));
                     continue;
                 }
@@ -122,12 +176,147 @@ public class ModelesPaddle implements DisposableBean {
         }
     }
 
+    /**
+     * Toutes les lignes de texte de la carte (colonne arabe comprise), decoupees et remises a
+     * plat, sans les lire. Du haut vers le bas.
+     */
+    public List<ZoneTexte> zones(BufferedImage image) {
+        return decouper(image).zones();
+    }
+
+    /** Comme {@link #zones}, en gardant aussi la carte preparee (pour y redecouper une bande). */
+    public Decoupage decouper(BufferedImage image) {
+        if (!disponible()) {
+            throw new MoteurOcrException("Moteur PaddleOCR indisponible", null);
+        }
+        BufferedImage carte = carte(image, UnaryOperator.identity());
+        try {
+            List<Boite> boites = detecter(carte);
+            double epaisseurLigne = mediane(boites.stream().mapToInt(ModelesPaddle::epaisseur).toArray());
+            List<ZoneTexte> zones = new ArrayList<>();
+            for (Boite b : boites) {
+                // une zone epaisse dans les deux sens (photo, embleme) n'est pas une ligne de texte
+                boolean pave = epaisseur(b) > PAVE_MAX * epaisseurLigne;
+                if (b.y2() - b.y1() >= HAUTEUR_MIN && !pave) {
+                    zones.add(new ZoneTexte(avecMarge(carte, b), b.x1(), b.y1(), b.x2(), b.y2(), b));
+                }
+            }
+            return new Decoupage(carte, zones);
+        } catch (OrtException ex) {
+            throw new MoteurOcrException("Le moteur PaddleOCR n'a pas pu lire l'image", ex);
+        }
+    }
+
+    /** La carte preparee et ses lignes de texte. */
+    public record Decoupage(BufferedImage carte, List<ZoneTexte> zones) {
+    }
+
+    /** Debut de la colonne arabe, en part de la largeur de la carte. */
+    static final double DEBUT_COLONNE_ARABE = 0.55;
+    /** Ligne arabe par rapport a la ligne francaise du meme champ : un peu plus haut (en hauteurs de ligne). */
+    static final double BANDE_HAUT = 1.1;
+    static final double BANDE_BAS = 0.8;
+
+    /**
+     * Bande ou est imprime le nom en arabe, deduite de la ligne du meme nom en francais : meme
+     * inclinaison, un peu plus haut, de la colonne de droite jusqu'au bord de la carte. Sert quand
+     * le detecteur n'a pas vu la ligne arabe (photo floue, penchee) ou l'a coupee : en arabe, le
+     * debut du mot est a droite, au bord de la carte.
+     *
+     * @return null si la ligne francaise n'est pas a peu pres horizontale
+     */
+    public static BufferedImage bandeArabe(BufferedImage carte, Boite latin) {
+        double[] xs = latin.xs(), ys = latin.ys();
+        double ux = xs[1] - xs[0], uy = ys[1] - ys[0], lu = Math.hypot(ux, uy);
+        double nx = xs[3] - xs[0], ny = ys[3] - ys[0], h = Math.hypot(nx, ny);
+        if (lu < 1 || h < 1 || Math.abs(ux / lu) < 0.7) {
+            return null;
+        }
+        ux /= lu;
+        uy /= lu;
+        nx /= h;
+        ny /= h;
+        double w = carte.getWidth();
+        double tDebut = Math.max(0, (DEBUT_COLONNE_ARABE * w - xs[0]) / ux);
+        double tFin = (w - 1 - xs[0]) / ux;
+        if (tFin <= tDebut) {
+            return null;
+        }
+        double haut = -BANDE_HAUT * h, bas = BANDE_BAS * h;
+        double[] t = { tDebut, tFin, tFin, tDebut };
+        double[] o = { haut, haut, bas, bas };
+        double[] bx = new double[4], by = new double[4];
+        for (int i = 0; i < 4; i++) {
+            bx[i] = Math.clamp(xs[0] + t[i] * ux + o[i] * nx, 0, w - 1);
+            by[i] = Math.clamp(ys[0] + t[i] * uy + o[i] * ny, 0, carte.getHeight() - 1);
+        }
+        return Detection.decouper(carte, new Boite(bx, by, 1.0));
+    }
+
+    /**
+     * Decoupe la ligne avec une marge autour : la boite du detecteur est serree et coupe les
+     * premieres et dernieres lettres des mots courts en arabe (zay, ba...), que le modele lit mal.
+     */
+    static BufferedImage avecMarge(BufferedImage carte, Boite b) {
+        int e = epaisseur(b);
+        // plus de marge dans le sens de la ligne qu'en travers (pour ne pas attraper la ligne voisine)
+        boolean verticale = b.y2() - b.y1() > b.x2() - b.x1();
+        int le = Math.max(4, (int) Math.round(e * MARGE_LONG)), tr = Math.max(3, (int) Math.round(e * MARGE_TRAVERS));
+        int mx = verticale ? tr : le, my = verticale ? le : tr;
+        double[] xs = b.xs().clone(), ys = b.ys().clone();
+        double cx = (xs[0] + xs[1] + xs[2] + xs[3]) / 4, cy = (ys[0] + ys[1] + ys[2] + ys[3]) / 4;
+        for (int i = 0; i < 4; i++) {
+            xs[i] = Math.clamp(xs[i] + Math.signum(xs[i] - cx) * mx, 0, carte.getWidth() - 1);
+            ys[i] = Math.clamp(ys[i] + Math.signum(ys[i] - cy) * my, 0, carte.getHeight() - 1);
+        }
+        return Detection.decouper(carte, new Boite(xs, ys, b.score()));
+    }
+
+    /** Epaisseur d'une ligne : son petit cote (hauteur d'une ligne horizontale, largeur d'une verticale). */
+    private static int epaisseur(Boite b) {
+        return Math.min(b.x2() - b.x1(), b.y2() - b.y1());
+    }
+
+    private static double mediane(int[] v) {
+        if (v.length == 0) {
+            return 0;
+        }
+        int[] t = v.clone();
+        java.util.Arrays.sort(t);
+        return t[t.length / 2];
+    }
+
+    /** Une ligne de texte detectee : l'image decoupee et sa position sur la carte. */
+    public record ZoneTexte(BufferedImage image, int x1, int y1, int x2, int y2, Boite boite) {
+    }
+
+    // on garde la carte seule, remise droite, a une taille fixe : les petites photos sont agrandies
+    private BufferedImage carte(BufferedImage image, UnaryOperator<BufferedImage> retouche) {
+        BufferedImage rgb = enRgb(image);
+        BufferedImage carte = retouche.apply(Cadrage.aLaTaille(Cadrage.redresser(Cadrage.recadrer(rgb)), coteMax));
+        if (log.isDebugEnabled()) {
+            log.debug("[diag paddle] image {}x{} -> carte {}x{}, nettete={}", rgb.getWidth(), rgb.getHeight(),
+                    carte.getWidth(), carte.getHeight(), Math.round(Cadrage.nettete(carte)));
+        }
+        return carte;
+    }
+
+    private List<Boite> detecter(BufferedImage carte) throws OrtException {
+        Detection.Entree e = Detection.preparer(carte, coteMax);
+        float[] proba = executer(detection, e.donnees(), new long[] { 1, 3, e.hauteur(), e.largeur() });
+        return Detection.boites(proba, e.hauteur(), e.largeur(), carte.getWidth(), carte.getHeight());
+    }
+
     private Reconnaissance.TexteLu lire(BufferedImage bloc) throws OrtException {
+        return lire(latin, bloc);
+    }
+
+    private Reconnaissance.TexteLu lire(Lecteur lecteur, BufferedImage bloc) throws OrtException {
         Reconnaissance.Entree e = Reconnaissance.preparer(bloc);
         long[] forme = new long[3];
-        float[] sortie = executer(latin.session(), e.donnees(),
+        float[] sortie = executer(lecteur.session(), e.donnees(),
                 new long[] { 1, 3, Reconnaissance.HAUTEUR, e.largeur() }, forme);
-        return Reconnaissance.decoder(sortie, (int) forme[1], (int) forme[2], latin.dictionnaire());
+        return Reconnaissance.decoder(sortie, (int) forme[1], (int) forme[2], lecteur.dictionnaire());
     }
 
     private float[] executer(OrtSession session, float[] donnees, long[] forme) throws OrtException {
@@ -159,20 +348,33 @@ public class ModelesPaddle implements DisposableBean {
         return env.createSession(modele.toString(), options);
     }
 
-    // La liste des caracteres est rangee dans le modele ; sinon on la cherche dans
-    // un .txt a cote.
+    // La liste des caracteres est rangee dans le modele ; sinon on la cherche dans un .txt a cote,
+    // ou dans le .yml fourni par PaddlePaddle avec ses modeles ONNX (PostProcess.character_dict).
     private static Lecteur lecteur(OrtEnvironment env, Path modele) throws OrtException, IOException {
         OrtSession s = session(env, modele);
         String meta = s.getMetadata().getCustomMetadata().get("character");
+        String nom = modele.getFileName().toString();
+        Path txt = modele.resolveSibling(nom.replace(".onnx", ".txt"));
+        Path yml = modele.resolveSibling(nom.replace(".onnx", ".yml"));
         List<String> caracteres;
         if (meta != null && !meta.isBlank()) {
             caracteres = meta.lines().toList();
-        } else {
-            Path txt = modele.resolveSibling(modele.getFileName().toString().replace(".onnx", ".txt"));
+        } else if (Files.isRegularFile(txt)) {
             caracteres = Files.readAllLines(txt, StandardCharsets.UTF_8).stream().map(x -> x.replace("\r", ""))
                     .toList();
+        } else {
+            caracteres = caracteresDuYml(Files.readString(yml, StandardCharsets.UTF_8));
         }
         return new Lecteur(s, Reconnaissance.dictionnaire(caracteres));
+    }
+
+    static List<String> caracteresDuYml(String yml) {
+        Object racine = new org.yaml.snakeyaml.Yaml().load(yml);
+        if (racine instanceof Map<?, ?> m && m.get("PostProcess") instanceof Map<?, ?> post
+                && post.get("character_dict") instanceof List<?> liste && !liste.isEmpty()) {
+            return liste.stream().map(String::valueOf).toList();
+        }
+        throw new IllegalStateException("Liste des caracteres introuvable (PostProcess.character_dict)");
     }
 
     private static BufferedImage enRgb(BufferedImage src) {
@@ -193,6 +395,9 @@ public class ModelesPaddle implements DisposableBean {
         }
         if (latin != null) {
             latin.session().close();
+        }
+        if (arabe != null) {
+            arabe.session().close();
         }
     }
 }
