@@ -46,7 +46,7 @@ ne correspond, le champ est **vide** et l'alerte « Nom ou prenom en arabe non c
 manuellement » est renvoyée. Les alertes ne contiennent jamais de nom.
 
 **Correction avec la liste des noms connus** (`src/main/resources/noms-connus/prenoms.txt` et `noms.txt`, environ
-700 prénoms et noms marocains courants, un par ligne). Une lecture arabe qui diffère d'**une lettre** (point,
+950 prénoms et noms marocains courants, un par ligne ; une partie vient de Wikidata, licence CC0, noms portés par au moins 2 Marocains ou 4 Maghrébins). Une lecture arabe qui diffère d'**une lettre** (point,
 hamza, ى, lettre sautée) d'un nom de la liste qui se prononce comme le nom français est remplacée par ce nom
 (`سناع` -> `سناء`, `هذي` -> `هدى`, `يمان` -> `إيمان`) ; statut `CORRIGE_PAR_LISTE`. On part toujours de ce qui
 est lu sur l'image : sans lecture, rien n'est inventé ; un nom de la liste n'est pas touché ; un nom rare absent
