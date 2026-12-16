@@ -181,7 +181,13 @@ public class LecteurNomsArabes {
         return ControleArabe.CONFIRME;
     }
 
-    record Choix(String texte, ControleArabe verdict) {
+    /**
+     * @param lecture ce qui a ete lu sur l'image, avant correction par la liste (egal a {@code texte} sinon)
+     */
+    record Choix(String texte, ControleArabe verdict, String lecture) {
+        Choix(String texte, ControleArabe verdict) {
+            this(texte, verdict, texte);
+        }
     }
 
     private static Choix choisir(String latin, String parPosition, List<Lecture> lues,
@@ -213,7 +219,7 @@ public class LecteurNomsArabes {
                 if (Translitteration.correspond(m, latin)) {
                     String c = noms.corriger(m, latin);
                     return c == null ? new Choix(NomsConnus.propre(m), ControleArabe.CONFIRME)
-                            : new Choix(c, ControleArabe.CORRIGE_PAR_LISTE);
+                            : new Choix(c, ControleArabe.CORRIGE_PAR_LISTE, NomsConnus.propre(m));
                 }
             }
         }
@@ -232,7 +238,21 @@ public class LecteurNomsArabes {
      * @return le meilleur nom de la liste s'il est assez probable, sinon {@code lu}
      */
     static Choix parScore(String latin, List<Lecture> lues, Choix lu, List<String> candidats, NomsConnus noms) {
-        if (lu != null && (lu.verdict() == ControleArabe.CORRIGE_PAR_LISTE || noms.contient(lu.texte()))) {
+        if (lu != null && lu.verdict() == ControleArabe.CORRIGE_PAR_LISTE) {
+            // correction a une lettre pres par la liste : refusee si l'image montre nettement la lettre lue
+            // (تورية lu net, absent de la liste, ne devient pas ثورية)
+            // seulement pour une lettre remplacee : une lettre fine sautee (ا de الخالدي) est souvent
+            // manquee avec assurance par le modele, et la liste la remet a raison
+            boolean remplacement = lu.lecture().length() == lu.texte().length();
+            double rangLu = rang(lues, lu.lecture()), rangCorrige = rang(lues, lu.texte());
+            if (remplacement && rangLu - rangCorrige > VETO_CORRECTION) {
+                log.debug("[diag arabe] {} : correction {} -> {} refusee, l'image montre la lecture", latin,
+                        lu.lecture(), lu.texte());
+                return new Choix(lu.lecture(), ControleArabe.CONFIRME);
+            }
+            return lu;
+        }
+        if (lu != null && noms.contient(lu.texte())) {
             return lu; // un nom connu, lu sur l'image et qui se prononce comme le francais
         }
         String meilleur = null;
@@ -293,6 +313,22 @@ public class LecteurNomsArabes {
         return new Choix(meilleur, lisible ? ControleArabe.CONFIRME : ControleArabe.CORRIGE_PAR_LISTE);
     }
 
+    /** Meilleur rang de {@code nom} sur les lignes ; moins l'infini si aucune n'a ses probabilites. */
+    private static double rang(List<Lecture> lues, String nom) {
+        double r = Double.NEGATIVE_INFINITY;
+        for (Lecture l : lues) {
+            if (l.probabilites() != null) {
+                r = Math.max(r, l.probabilites().ecart(nom, false));
+            }
+        }
+        return r;
+    }
+
+    /**
+     * Une correction par la liste est refusee quand la lecture est bien plus probable qu'elle sur l'image
+     * (log-probabilite) : le modele a vu nettement une autre lettre, le nom n'est pas celui de la liste.
+     */
+    static final double VETO_CORRECTION = 4.0;
     /** Un nom de la liste n'est pris que si l'image le montre assez : ecart maximal (log-probabilite). */
     static final double ECART_MAX = 4.0;
     /** Pareil dans la bande relue a cote du nom francais, plus bruitee (autres mots, bord de la photo). */

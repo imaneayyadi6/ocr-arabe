@@ -12,8 +12,8 @@ import java.util.regex.Pattern;
  *
  * <p>Chaque lettre arabe doit correspondre, dans l'ordre, a l'une de ses transcriptions francaises :
  * خ = KH (pas K), ش = CH ou SH, ك = K, C ou G, ي = I, Y ou E, و = OU, O ou U... Les voyelles
- * courtes, ecrites en francais mais pas en arabe, peuvent etre sautees. Le ع, la ta marbuta (ة) et
- * la hamza peuvent correspondre a une voyelle ou a rien. L'article ال s'ecrit EL, E (devant une
+ * courtes, ecrites en francais mais pas en arabe, peuvent etre sautees. Le ع et la hamza peuvent
+ * correspondre a une voyelle ou a rien ; la ta marbuta (ة) s'ecrit toujours (A, E ou T). L'article ال s'ecrit EL, E (devant une
  * lettre "solaire" : EZZAHRA) ou pas du tout (OUAZZANI = الوزاني). Les lettres doublees
  * (MOHAMMED, ALLAH) comptent une fois.
  *
@@ -43,11 +43,14 @@ final class Translitteration {
             Map.entry('ن', Set.of("N")), Map.entry('ه', Set.of("H")), Map.entry('و', Set.of("OU", "O", "U", "W")),
             Map.entry('ي', Set.of("I", "Y", "E")),
             // أسامة = OUSSAMA, أميمة = OUMAIMA : l'alif (hamza) s'ecrit aussi OU
-            Map.entry('ا', Set.of("A", "E", "I", "O", "U", "Y", "OU")));
-    /** Lettres qui peuvent ne pas s'ecrire en francais : ع, hamza, ta marbuta, alif maqsura. */
+            Map.entry('ا', Set.of("A", "E", "I", "O", "U", "Y", "OU")),
+            // ta marbuta : toujours ecrite en francais, A ou E (FATIMA), T (NAJAT, HAYAT). Jamais rien :
+            // sinon NASSIM serait aussi نسيمة et HAKIMI حكيمة
+            Map.entry('ة', Set.of("A", "E", "T")));
+    /** Lettres qui peuvent ne pas s'ecrire en francais : ع, hamza, alif maqsura. */
     private static final Map<Character, Set<String>> FACULTATIVES = Map.of(
             'ع', TOUTE_VOYELLE, 'ء', TOUTE_VOYELLE, 'ئ', TOUTE_VOYELLE, 'ؤ', TOUTE_VOYELLE,
-            'ة', Set.of("A", "E"), 'ى', Set.of("A", "I", "Y"));
+            'ى', Set.of("A", "I", "Y"));
     /** Lettres "solaires" : apres l'article ال le L ne s'entend pas (الزهراء = EZZAHRA). */
     private static final String SOLAIRES = "تثدذرزسشصضطظنل";
     private static final Pattern NON_SIGNIFICATIF = Pattern.compile("[\\u0640\\u064B-\\u065F\\u0670]");

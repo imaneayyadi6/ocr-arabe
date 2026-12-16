@@ -13,6 +13,8 @@ class TranslitterationTest {
             "زينب, ZAINEB",
             "مصطفى, MUSTAPHA",
             "مصطفى, MOUSTAFA",
+            "نجاة, NAJAT",
+            "حياة, HAYAT",
             "العلمي, EL ALAMI",
             "محمد, MOHAMMED",
             "محمد, MOHAMED",
@@ -84,6 +86,10 @@ class TranslitterationTest {
             "يونس, YOUSSEF",
             "أحمد, MOHAMMED",
             "كريم, HAKIM",
+            // la ta marbuta s'ecrit toujours : un nom masculin n'est pas son feminin
+            "نسيمة, NASSIM",
+            "حكيمة, HAKIMI",
+            "سعيدة, SAIDI",
             // lectures fausses vues sur les cartes de test : lettre confondue, en trop, manquante, mot coupe
             "كديجة, KHADIJA",
             "ابوب, AYOUB",

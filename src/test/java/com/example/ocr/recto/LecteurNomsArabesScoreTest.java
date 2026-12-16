@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class LecteurNomsArabesScoreTest {
 
-    private static final List<String> DICO = List.of("blank", "ا", "إ", "أ", "ي", "م", "ن", "ب", "س", " ");
+    private static final List<String> DICO = List.of("blank", "ا", "إ", "أ", "ي", "م", "ن", "ب", "س", "ش", " ");
     private static final Map<String, Double> VIDE = Map.of("blank", 0.98);
 
     @SafeVarargs
@@ -88,6 +88,30 @@ class LecteurNomsArabesScoreTest {
 
         assertThat(LecteurNomsArabes.parScore("SEBBANI", List.of(lecture("سباني", p)), lu, liste.candidats("SEBBANI"),
                 liste)).isEqualTo(lu);
+    }
+
+    @Test
+    void correction_par_la_liste_refusee_si_l_image_montre_nettement_la_lecture() {
+        // "سنيم" lu net (س sur), la liste propose "شنيم" (point en plus) : l'image ne le montre pas
+        ProbabilitesLigne p = ligne(VIDE, sur("م"), VIDE, sur("ي"), VIDE, sur("ن"), VIDE, sur("س"), VIDE);
+        LecteurNomsArabes.Choix corrige = new LecteurNomsArabes.Choix("شنيم", ControleArabe.CORRIGE_PAR_LISTE, "سنيم");
+
+        LecteurNomsArabes.Choix c = LecteurNomsArabes.parScore("SNIM", List.of(lecture("سنيم", p)), corrige,
+                List.of(), NomsConnus.AUCUN);
+
+        assertThat(c.texte()).isEqualTo("سنيم");
+        assertThat(c.verdict()).isEqualTo(ControleArabe.CONFIRME);
+    }
+
+    @Test
+    void correction_par_la_liste_gardee_si_le_modele_hesitait() {
+        // le modele hesitait entre س et ش : la correction de la liste reste
+        ProbabilitesLigne p = ligne(VIDE, sur("م"), VIDE, sur("ي"), VIDE, sur("ن"), VIDE,
+                Map.of("س", 0.55, "ش", 0.40), VIDE);
+        LecteurNomsArabes.Choix corrige = new LecteurNomsArabes.Choix("شنيم", ControleArabe.CORRIGE_PAR_LISTE, "سنيم");
+
+        assertThat(LecteurNomsArabes.parScore("SNIM", List.of(lecture("سنيم", p)), corrige, List.of(),
+                NomsConnus.AUCUN)).isEqualTo(corrige);
     }
 
     @Test
