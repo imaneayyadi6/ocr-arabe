@@ -39,7 +39,7 @@ public class OcrExceptionHandler {
     public ResponseEntity<ProblemDetail> fichierTropLourd(MaxUploadSizeExceededException e) {
         log.info("Fichier refuse : taille maximale depassee");
         return probleme(413, "fichier-trop-lourd", "Fichier trop lourd",
-                "Le fichier depasse la taille autorisee : envoyez une photo moins lourde.");
+                "Le fichier depasse la taille autorisee : envoyez un fichier moins lourd.");
     }
 
     /**
@@ -50,7 +50,7 @@ public class OcrExceptionHandler {
     public ResponseEntity<ProblemDetail> requeteInvalide(Exception e) {
         log.info("Requete refusee : {}", e.getClass().getSimpleName());
         return probleme(400, "requete-invalide", "Requete invalide",
-                "Envoyez la photo de la carte dans le champ « fichier ».");
+                "Envoyez le fichier dans le champ « fichier ».");
     }
 
     /** 503 : panne cote serveur ; l'agent peut toujours saisir a la main. */

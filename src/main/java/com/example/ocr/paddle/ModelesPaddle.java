@@ -371,6 +371,34 @@ public class ModelesPaddle implements DisposableBean {
         }
     }
 
+    /** Plus grand cote d'une page de document pour la detection : le texte y est bien plus petit que sur une carte. */
+    private static final int COTE_PAGE = 1920;
+
+    /** Blocs de texte d'une page entiere (document scanne) : sans le recadrage prevu pour une carte. */
+    public List<BlocTexte> lirePage(BufferedImage image) {
+        if (!disponible()) {
+            throw new MoteurOcrException("Moteur PaddleOCR indisponible", null);
+        }
+        BufferedImage page = enRgb(image);
+        try {
+            Detection.Entree e = Detection.preparer(page, COTE_PAGE);
+            float[] proba = executer(detection, e.donnees(), new long[] { 1, 3, e.hauteur(), e.largeur() });
+            List<BlocTexte> blocs = new ArrayList<>();
+            for (Boite b : Detection.boites(proba, e.hauteur(), e.largeur(), page.getWidth(), page.getHeight())) {
+                if (b.y2() - b.y1() < HAUTEUR_MIN) {
+                    continue;
+                }
+                Reconnaissance.TexteLu t = lire(Detection.decouper(page, b));
+                if (!t.texte().isBlank()) {
+                    blocs.add(new BlocTexte(t.texte().strip(), t.score(), b.x1(), b.y1(), b.x2(), b.y2()));
+                }
+            }
+            return blocs;
+        } catch (OrtException ex) {
+            throw new MoteurOcrException("Le moteur PaddleOCR n'a pas pu lire la page", ex);
+        }
+    }
+
     private List<Boite> detecter(BufferedImage carte) throws OrtException {
         Detection.Entree e = Detection.preparer(carte, coteMax);
         float[] proba = executer(detection, e.donnees(), new long[] { 1, 3, e.hauteur(), e.largeur() });

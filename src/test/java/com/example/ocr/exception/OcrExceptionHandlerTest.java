@@ -21,7 +21,7 @@ class OcrExceptionHandlerTest {
 
         assertThat(r.getStatusCode().value()).isEqualTo(413);
         assertThat(r.getBody().getType().toString()).isEqualTo(OcrExceptionHandler.TYPE_BASE + "fichier-trop-lourd");
-        assertThat(r.getBody().getDetail()).contains("moins lourde");
+        assertThat(r.getBody().getDetail()).contains("moins lourd");
     }
 
     @Test
