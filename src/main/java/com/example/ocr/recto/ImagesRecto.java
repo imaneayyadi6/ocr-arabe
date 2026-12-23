@@ -35,7 +35,12 @@ final class ImagesRecto {
         int fond = fond(g);
         double angle = angleCarte(g, fond);
         if (Math.abs(angle) > 0.3) {
-            g = rotation(g, -angle, fond);
+            BufferedImage droite = rotation(g, -angle, fond);
+            // carte qui remplit deja l'image (scan) : la forme trouvee est la photo d'identite, pas la carte,
+            // et la redresser pencherait une carte droite
+            if (boiteCarte(droite, fond) != null) {
+                g = droite;
+            }
         }
         int[] boite = boiteCarte(g, fond);
         if (boite != null) {
@@ -166,9 +171,11 @@ final class ImagesRecto {
             return null;
         }
         int x0 = Integer.MAX_VALUE, y0 = Integer.MAX_VALUE, x1 = -1, y1 = -1;
+        long n = 0;
         for (int y = 0; y < c.length; y++) {
             for (int x = 0; x < c[0].length; x++) {
                 if (c[y][x]) {
+                    n++;
                     x0 = Math.min(x0, x);
                     y0 = Math.min(y0, y);
                     x1 = Math.max(x1, x);
@@ -177,7 +184,8 @@ final class ImagesRecto {
             }
         }
         double ratio = (double) (x1 - x0) / Math.max(1, y1 - y0);
-        if (ratio < 1.35 || ratio > 1.85) {
+        double plein = (double) n / ((x1 - x0 + 1L) * (y1 - y0 + 1L));
+        if (ratio < 1.35 || ratio > 1.85 || plein < 0.7) {
             return null;
         }
         int X0 = (int) (x0 / s[0]), Y0 = (int) (y0 / s[0]);

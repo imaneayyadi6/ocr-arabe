@@ -33,6 +33,25 @@ class ImagesRectoTest {
     }
 
     @Test
+    void une_carte_droite_qui_remplit_l_image_n_est_pas_penchee() {
+        // scan : la forme la plus visible est un element du decor, en biais
+        BufferedImage scan = new BufferedImage(1012, 638, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = scan.createGraphics();
+        g.setColor(new Color(236, 243, 236));
+        g.fillRect(0, 0, 1012, 638);
+        g.setColor(new Color(60, 60, 60));
+        g.fillPolygon(new int[] { 60, 660, 660, 60 }, new int[] { 150, 250, 350, 250 }, 4);
+        g.fillRect(60, 560, 800, 12);
+        g.dispose();
+
+        BufferedImage carte = ImagesRecto.carte(scan);
+
+        // la ligne du bas est restee horizontale
+        assertThat(carte.getRaster().getSample(80, 566, 0)).isLessThan(120);
+        assertThat(carte.getRaster().getSample(840, 566, 0)).isLessThan(120);
+    }
+
+    @Test
     void trouve_les_lignes_de_texte_d_une_zone() {
         BufferedImage zone = new BufferedImage(400, 200, BufferedImage.TYPE_BYTE_GRAY);
         Graphics2D g = zone.createGraphics();

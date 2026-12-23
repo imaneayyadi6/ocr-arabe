@@ -92,9 +92,9 @@ public class CinRectoServiceImpl implements CinRectoService {
                 alertes.add(ARABE_A_RELIRE);
             if (r.corrigeParListe())
                 alertes.add(ARABE_CORRIGE);
-            if (!paddle)
-                alertes.add(SECOURS);
         }
+        if (!paddle)
+            alertes.add(SECOURS);
         if (budget.depasse())
             alertes.add(BUDGET_DEPASSE);
         log.info("Lecture recto ({}) : statut={}, cin lue={}, nom et prenom lus={}, en arabe={} ({}), duree={} ms",
