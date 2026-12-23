@@ -37,6 +37,8 @@ public class LecteurRecto {
     private static final int H = ImagesRecto.HAUTEUR;
     private static final Pattern FORMAT_CIN = Pattern.compile("^[A-Z]{1,2}[0-9]{1,6}$");
     private static final Pattern DATE = Pattern.compile("^\\d{2}[.,]\\d{2}[.,]\\d{4}$");
+    /** "Ne le" / "Nee le" : meme bord gauche que le prenom et le nom. */
+    private static final Pattern NE = Pattern.compile("^NEE?$");
     private static final List<String> ENTETE = List.of("ROYAUME", "MAROC", "CARTE", "DU");
 
     private final MoteurTexte moteur;
@@ -68,7 +70,11 @@ public class LecteurRecto {
         if (y1 - y0 < 20) {
             return new LectureRecto(cin, null, null);
         }
-        BufferedImage zone = ImagesRecto.zone(carte, 0.27 * W, y0, 0.72 * W, y1);
+        // bord gauche de "Ne(e) le" s'il est lu : la photo, plus ou moins large, reste hors de la zone
+        double x0 = mots.stream().filter(m -> NE.matcher(latin(m.texte())).matches() && m.x() > 0.2 * W
+                && Math.abs(m.y() - ligneNaissance) < 0.05 * H).mapToDouble(m -> m.x() - 0.01 * W).findFirst()
+                .orElse(0.27 * W);
+        BufferedImage zone = ImagesRecto.zone(carte, x0, y0, 0.72 * W, y1);
         List<String> lignes = new ArrayList<>();
         for (int[] l : ImagesRecto.lignes(zone)) {
             String t = voter(zone, l);
@@ -76,9 +82,11 @@ public class LecteurRecto {
                 lignes.add(t);
         }
         log.debug("[diag recto] zone noms y={}..{} : lignes lues={}", y0, y1, lignes.size());
-        String prenom = lignes.size() > 0 ? lignes.get(0) : null;
-        String nom = lignes.size() > 1 ? lignes.get(1) : null;
-        return new LectureRecto(cin, nom, prenom);
+        // une seule ligne : prenom, nom ou bout du decor, on ne peut pas savoir. Mieux vaut rien qu'un faux nom.
+        if (lignes.size() < 2) {
+            return new LectureRecto(cin, null, null);
+        }
+        return new LectureRecto(cin, lignes.get(1), lignes.get(0));
     }
 
     /** Lit une ligne a plusieurs echelles et garde la lecture la plus frequente. */

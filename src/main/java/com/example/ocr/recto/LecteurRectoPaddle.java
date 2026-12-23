@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
+import com.example.ocr.engine.BudgetTemps;
 import com.example.ocr.paddle.ModelesPaddle;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,7 +46,11 @@ public class LecteurRectoPaddle {
         return modeles.disponible();
     }
 
-    public LectureRecto lire(BufferedImage photo) {
+    /**
+     * La premiere lecture est toujours faite en entier ; les relectures (contraste, nettete) seulement
+     * s'il reste du temps.
+     */
+    public LectureRecto lire(BufferedImage photo, BudgetTemps budget) {
         LectureRecto r = lire(photo, UnaryOperator.identity());
         // Photo trop floue : aucune retouche ne fera apparaitre les lettres, on repond tout de suite.
         if (!complet(r) && modeles.nettete(photo) < NETTETE_MIN) {
@@ -54,7 +59,7 @@ public class LecteurRectoPaddle {
         // Champ manquant : on relit avec le contraste remonte, puis avec les lettres accentuees.
         // Chaque champ deja trouve est garde ; le nom et le prenom viennent toujours de la meme lecture.
         for (UnaryOperator<BufferedImage> retouche : List.of(ModelesPaddle.CONTRASTE, ModelesPaddle.CONTRASTE_ET_NETTETE)) {
-            if (complet(r)) {
+            if (complet(r) || budget.epuise()) {
                 break;
             }
             LectureRecto autre = lire(photo, retouche);

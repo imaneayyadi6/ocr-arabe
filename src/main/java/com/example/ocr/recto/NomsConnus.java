@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * Listes de prenoms et de noms marocains courants ({@code noms-connus/*.txt}), pour corriger une
@@ -27,6 +28,7 @@ import java.util.regex.Pattern;
  *   <li>un nom rare absent de la liste reste tel que lu.</li>
  * </ul>
  */
+@Slf4j
 public final class NomsConnus {
 
     /** Aucune liste : rien n'est corrige. */
@@ -57,6 +59,7 @@ public final class NomsConnus {
         for (String fichier : List.of("noms-connus/prenoms.txt", "noms-connus/noms.txt")) {
             try (InputStream in = NomsConnus.class.getClassLoader().getResourceAsStream(fichier)) {
                 if (in == null) {
+                    log.warn("Liste {} absente : ses noms ne servent plus a corriger les noms en arabe", fichier);
                     continue;
                 }
                 for (String ligne : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\\R")) {

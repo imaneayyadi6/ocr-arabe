@@ -48,7 +48,7 @@ manuellement » est renvoyée. Les alertes ne contiennent jamais de nom.
 **Correction avec la liste des noms connus** (`src/main/resources/noms-connus/prenoms.txt` et `noms.txt`, environ
 950 prénoms et noms marocains courants, un par ligne ; une partie vient de Wikidata, licence CC0, noms portés par au moins 2 Marocains ou 4 Maghrébins). Une lecture arabe qui diffère d'**une lettre** (point,
 hamza, ى, lettre sautée) d'un nom de la liste qui se prononce comme le nom français est remplacée par ce nom
-(`سناع` -> `سناء`, `هذي` -> `هدى`, `يمان` -> `إيمان`) ; statut `CORRIGE_PAR_LISTE`. On part toujours de ce qui
+(`سناع` -> `سناء`, `هذي` -> `هدى`, `يمان` -> `إيمان`), et le client est prévenu par une alerte (« corrige avec la liste des noms connus : comparez-le a la carte »). On part toujours de ce qui
 est lu sur l'image : sans lecture, rien n'est inventé ; un nom de la liste n'est pas touché ; un nom rare absent
 de la liste reste tel que lu ; une lettre lue n'est jamais effacée ; deux noms aussi proches : pas de
 correction. Pour couvrir plus de noms, ajoutez-les aux fichiers (une ligne chacun, écrits comme sur la CIN).
@@ -79,6 +79,13 @@ arabe faux**, environ 1 seconde par carte. Avant le choix par score : 56/60 et 5
 **Limites connues :** l'orthographe exacte (hamza, ى) est à vérifier par l'agent ; une ligne arabe que le
 détecteur ne voit pas (petite police de l'ancien modèle, photo floue) donne un champ vide.
 
+**Temps maximum :** la lecture du recto s'arrête au bout de `OCR_BUDGET_MS` (6 s par défaut). La première lecture en
+français est toujours terminée ; les relectures et les noms en arabe qui restent sont abandonnés, et ce qui a été lu est
+renvoyé avec l'alerte « Temps de lecture depasse ». Avec `/cin/auto`, si le recto puis le verso sont lus, chacun a son budget.
+
+**Tesseract en secours :** si les modèles ONNX sont absents, illisibles, ou tombent en panne pendant une lecture, le recto est
+lu par Tesseract : CIN, nom et prénom en français seulement, moins bien, avec l'alerte « Lecture de secours (Tesseract) ».
+
 ## Lancer en local
 
 Depuis la racine du projet (le dossier qui contient `pom.xml` et `models/`) :
@@ -97,7 +104,7 @@ Moteur PaddleOCR pret : ...
 Modele arabe PaddleOCR pret : controle croise des noms en arabe actif
 ```
 
-> **Attention :** si les modèles PaddleOCR ne sont pas trouvés, le service démarre quand même et lit le recto avec Tesseract, **sans erreur**, et beaucoup moins bien. Avant toute mesure, vérifiez que la ligne `Moteur PaddleOCR pret` est bien présente.
+> **Attention :** si les modèles PaddleOCR ne sont pas trouvés, le service démarre quand même et lit le recto avec Tesseract, **sans erreur** (une alerte le signale dans chaque réponse), et beaucoup moins bien. Avant toute mesure, vérifiez que la ligne `Moteur PaddleOCR pret` est bien présente.
 >
 > De même, sans la ligne `Modele arabe PaddleOCR pret`, le recto est lu **sans noms arabes et sans erreur** : vérifiez que `models/rec_arabic.onnx` et `models/rec_arabic.yml` sont présents.
 
@@ -147,7 +154,7 @@ Les erreurs sont renvoyées au format ProblemDetail (RFC 9457) : 400 (requête i
 | `OCR_PADDLE_DOSSIER` | `./models` | Dossier des modèles ONNX |
 | `OCR_PADDLE_COTEMAX` | `960` | Plus grand côté de l'image donnée à la détection |
 | `OCR_LANGUE` | `eng` | Langue Tesseract |
-| `OCR_BUDGET_MS` | `6000` | Temps maximum de lecture d'une carte |
+| `OCR_BUDGET_MS` | `6000` | Temps maximum de lecture d'une face, recto ou verso |
 | `OCR_LECTURES_SIMULTANEES` | `4` | Lectures en parallèle avant de répondre 503 |
 | `OCR_MAX_FILE_SIZE` | `10MB` | Taille maximum du fichier |
 | `SERVER_PORT` | `8087` | Port HTTP |
@@ -159,6 +166,33 @@ mvn clean package
 ```
 
 Les tests utilisent uniquement des images générées et des données fictives. Les tests qui ont besoin de Tesseract ou des modèles PaddleOCR sont ignorés si ceux-ci ne sont pas installés (`OCR_TESSDATA`, `OCR_PADDLE_DOSSIER`).
+
+## Benchmark
+
+Mesure la précision et le temps de lecture sur 26 cartes fictives, chacune nette, grise et floue, et photographiée penchée
+(environ 5 minutes) :
+
+```
+mvn test -Dtest=BenchmarkCinTest -Dbenchmark=true
+```
+
+Sous PowerShell, mettre les options entre guillemets : `mvn test "-Dtest=BenchmarkCinTest" "-Dbenchmark=true"`. Une seule
+partie : ajouter `-Dbenchmark.partie=recto` (ou `secours`, `verso`). Résultats dans `target/benchmark` : `rapport.md` et
+`lectures.csv`. Les cartes sont dessinées par le test, aucune image n'est à fournir. Le benchmark est ignoré par `mvn package`.
+
+Résultats (PC portable, 12 processeurs logiques, 78 lectures par ligne de moteur) :
+
+| | CIN exacte | Prénom / nom français | Noms arabes de la liste | Noms arabes hors liste | Temps moyen / max |
+|---|---|---|---|---|---|
+| Recto, ONNX | 77/78 | 78/78 et 78/78 | 114/114 | 30/42 (7 vides, 4 faux, 1 espace) | 1,4 s / 3,8 s |
+| Recto, secours Tesseract | 45/78 (33 vides) | 32/78 et 32/78 (1 faux chacun) | non lus | non lus | 0,7 s / 2,2 s |
+| Verso, MRZ | 48/78 (4 fausses) | 47/78 et 50/78 | | | 2,0 s / 6,0 s |
+
+Un nom français à un espace près (`ELAMRI`) est compté juste. Les cartes sont dessinées avec les polices de Windows : ces
+chiffres servent à comparer deux versions du service, pas à prédire la précision sur de vraies photos.
+
+**À savoir :** 2 versos sur 50 `CIN_CONFIRMEE` avaient une CIN fausse. Le chiffre de contrôle de la norme ne voit pas toutes les
+erreurs (`0` et `<` y ont la même valeur : un 0 final perdu passe inaperçu). Le numéro reste donc à relire.
 
 ## Données
 
