@@ -3,3 +3,5 @@ target/
 *.iml
 .vscode/
 *.log
+# Modele PaddleOCR-VL (1,7 Go) : a telecharger, voir README
+models/paddleocr-vl/
