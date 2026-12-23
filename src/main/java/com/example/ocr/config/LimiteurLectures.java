@@ -30,7 +30,9 @@ public class LimiteurLectures extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !("POST".equalsIgnoreCase(request.getMethod()) && request.getRequestURI().startsWith("/cin"));
+        String chemin = request.getRequestURI();
+        return !("POST".equalsIgnoreCase(request.getMethod())
+                && (chemin.startsWith("/cin") || chemin.startsWith("/documents")));
     }
 
     @Override

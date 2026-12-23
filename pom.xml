@@ -25,6 +25,8 @@
         <onnxruntime.version>1.22.0</onnxruntime.version>
         <twelvemonkeys.version>3.12.0</twelvemonkeys.version>
         <springdoc.version>3.1.0</springdoc.version>
+        <tika.version>3.4.0</tika.version>
+        <zxing.version>3.6.0</zxing.version>
     </properties>
 
     <dependencies>
@@ -45,6 +47,12 @@
         <dependency><groupId>org.apache.pdfbox</groupId><artifactId>pdfbox</artifactId><version>${pdfbox.version}</version></dependency>
         <dependency><groupId>com.microsoft.onnxruntime</groupId><artifactId>onnxruntime</artifactId><version>${onnxruntime.version}</version></dependency>
         <dependency><groupId>com.twelvemonkeys.imageio</groupId><artifactId>imageio-webp</artifactId><version>${twelvemonkeys.version}</version></dependency>
+        <!-- Extraction de references dans les documents : Word, Excel, PowerPoint, OpenOffice, EPUB, RTF, HTML, texte -->
+        <dependency><groupId>org.apache.tika</groupId><artifactId>tika-core</artifactId><version>${tika.version}</version></dependency>
+        <dependency><groupId>org.apache.tika</groupId><artifactId>tika-parser-microsoft-module</artifactId><version>${tika.version}</version></dependency>
+        <dependency><groupId>org.apache.tika</groupId><artifactId>tika-parser-miscoffice-module</artifactId><version>${tika.version}</version></dependency>
+        <!-- Codes-barres et QR codes -->
+        <dependency><groupId>com.google.zxing</groupId><artifactId>core</artifactId><version>${zxing.version}</version></dependency>
         <!-- Outils -->
         <dependency><groupId>org.projectlombok</groupId><artifactId>lombok</artifactId><optional>true</optional></dependency>
         <!-- Tests -->

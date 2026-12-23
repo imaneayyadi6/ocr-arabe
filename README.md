@@ -117,6 +117,7 @@ Tous les endpoints reçoivent un fichier en `multipart/form-data`, dans le champ
 | POST | `/cin/recto` | Lit le recto : CIN, nom et prénom en français, nom et prénom en arabe |
 | POST | `/cin` | Lit la MRZ du verso (pas d'arabe : la MRZ n'en contient pas) |
 | POST | `/cin/auto` | Reconnaît la face envoyée puis la lit comme `/cin/recto` ou `/cin` |
+| POST | `/documents/extraction` | Trouve un téléphone, un code-barres, un IBAN ou toute référence dans un document (voir plus bas) |
 
 Documentation interactive : http://localhost:8087/swagger-ui.html
 
@@ -145,6 +146,34 @@ Réponse (données fictives) :
 `statut` vaut `CIN_CONFIRMEE` (verso, MRZ contrôlée), `A_VERIFIER` (au moins un champ lu) ou `ILLISIBLE`.
 
 Les erreurs sont renvoyées au format ProblemDetail (RFC 9457) : 400 (requête invalide), 413 (fichier trop lourd), 422 (fichier non lisible), 503 (moteur indisponible ou service occupé).
+
+## Extraction de références dans un document
+
+`POST /documents/extraction` cherche des valeurs précises dans un document. Formats : PDF (texte ou scan), Word, Excel,
+PowerPoint, OpenOffice, EPUB, RTF, HTML, CSV, texte et images. Le format est reconnu par le contenu, pas par l'extension.
+
+| Paramètre | Rôle |
+|---|---|
+| `fichier` | Le document, 10 Mo maximum |
+| `types` (répétable) | `TELEPHONE`, `EMAIL`, `CODE_BARRES`, `IBAN`, `RIB`, `ICE`, `CIN`, `DATE`, `MONTANT` |
+| `champs` (répétable) | Étiquette dont on veut la valeur, telle qu'écrite dans le document : `N° facture`, `Référence` |
+
+Sans `types` ni `champs`, tout ce qui est reconnu est renvoyé.
+
+```
+curl -F "fichier=@facture.pdf" -F "types=TELEPHONE" -F "types=CODE_BARRES" -F "champs=Référence" http://localhost:8087/documents/extraction
+```
+
+Chaque valeur a sa page, sa `source` (`TEXTE` : exact, `OCR` : à relire, `CODE_BARRES`) et sa `fiabilite` : `VERIFIE` (clé de
+contrôle juste), `A_CONFIRMER` ou `CLE_INVALIDE`. Ce qui n'a pas été trouvé est dans `nonTrouves`.
+
+**Limites :**
+
+- 20 premières pages d'un PDF ;
+- pages scannées : le texte arabe n'est pas lu, et l'OCR supprime souvent les espaces (`MohamedExemple`) ;
+- PDF et documents contenant déjà du texte : le texte présent dans une petite image (logo) n'est pas lu ;
+- un `CIN` n'est renvoyé que si le mot CIN (ou « carte nationale ») est sur la même ligne ou la précédente ;
+- un petit code-barres sur un scan de basse résolution (vers 110 dpi) peut être manqué.
 
 ## Configuration
 
