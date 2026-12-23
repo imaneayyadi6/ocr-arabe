@@ -6,9 +6,15 @@ package com.example.ocr.recto;
  * Rien n'est verifiable au recto (pas de chiffre de controle) : tout est a relire par l'agent.
  *
  * @param controleArabe resultat du controle des noms en arabe (confrontes aux noms en francais)
+ * @param corrigeParListe vrai si le nom ou le prenom en arabe a ete corrige avec la liste des noms connus
  */
 public record LectureRecto(String cin, String nom, String prenom, String nomArabe, String prenomArabe,
-        ControleArabe controleArabe) {
+        ControleArabe controleArabe, boolean corrigeParListe) {
+
+    public LectureRecto(String cin, String nom, String prenom, String nomArabe, String prenomArabe,
+            ControleArabe controleArabe) {
+        this(cin, nom, prenom, nomArabe, prenomArabe, controleArabe, controleArabe == ControleArabe.CORRIGE_PAR_LISTE);
+    }
 
     public LectureRecto(String cin, String nom, String prenom, String nomArabe, String prenomArabe) {
         this(cin, nom, prenom, nomArabe, prenomArabe, ControleArabe.NON_CONTROLE);

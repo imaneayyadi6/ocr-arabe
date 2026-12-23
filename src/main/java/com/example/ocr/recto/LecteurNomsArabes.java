@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
+import com.example.ocr.engine.BudgetTemps;
 import com.example.ocr.engine.MoteurOcrException;
 import com.example.ocr.paddle.ModelesPaddle;
 import com.example.ocr.paddle.ProbabilitesLigne;
@@ -54,35 +55,47 @@ public class LecteurNomsArabes {
     }
 
     /**
-     * Ajoute le nom et le prenom en arabe a la lecture en francais {@code r}.
+     * Ajoute le nom et le prenom en arabe a la lecture en francais {@code r}. Si le temps
+     * est ecoule, on s'arrete aux lignes deja lues : un nom non trouve reste vide.
      *
      * @throws MoteurOcrException modele en erreur
      */
-    public LectureRecto completer(BufferedImage photo, LectureRecto r) {
+    public LectureRecto completer(BufferedImage photo, LectureRecto r, BudgetTemps budget) {
+        if (budget.epuise()) {
+            return r;
+        }
         ModelesPaddle.Decoupage decoupage = modeles.decouper(photo);
         int largeur = decoupage.carte().getWidth();
         List<ZoneTexte> droite = decoupage.zones().stream().filter(z -> z.x2() > DEBUT_COLONNE * largeur).toList();
         List<BlocTexte> lignes = new ArrayList<>(droite.size());
         List<Lecture> lues = new ArrayList<>(droite.size());
         for (ZoneTexte z : droite) {
+            if (budget.epuise()) {
+                break;
+            }
             ModelesPaddle.LigneArabe l = modeles.lireArabeDetaillee(z.image());
             lignes.add(new BlocTexte(espaces(l.texte()), l.score(), z.x1(), z.y1(), z.x2(), z.y2()));
             lues.add(new Lecture(espaces(l.texte()), false, l.probabilites()));
         }
         // par position (prenom = 1re ligne, nom = 2e) : sert seulement si le nom francais manque
-        List<String> parPosition = LecteurRectoPaddle.nomsArabes(lignes, DEBUT_COLONNE * largeur, -1, -1);
+        // (lignes incompletes : la position ne veut plus rien dire)
+        List<String> parPosition = budget.depasse() ? List.of()
+                : LecteurRectoPaddle.nomsArabes(lignes, DEBUT_COLONNE * largeur, -1, -1);
         LectureRecto avecPosition = new LectureRecto(r.cin(), r.nom(), r.prenom(),
                 parPosition.size() > 1 ? parPosition.get(1) : null, parPosition.isEmpty() ? null : parPosition.get(0));
         double fin = finColonneArabe(lignes, largeur, decoupage.carte().getHeight());
         // chaque bande n'est relue qu'une fois, meme si le controle est refait (colonne agrandie)
         java.util.Map<String, List<Lecture>> bandes = new java.util.HashMap<>();
         Function<String, List<Lecture>> bande = latin -> bandes.computeIfAbsent(latin,
-                l -> relireBande(decoupage, l, fin));
+                l -> relireBande(decoupage, l, fin, budget));
         LectureRecto res = controlerLectures(avecPosition, lues, bande, nomsConnus);
-        if (manque(r.nom(), res.nomArabe()) || manque(r.prenom(), res.prenomArabe())) {
+        if ((manque(r.nom(), res.nomArabe()) || manque(r.prenom(), res.prenomArabe())) && !budget.epuise()) {
             // seconde chance : la colonne de droite agrandie, ou un texte petit ou pale est mieux trouve
             List<Lecture> plus = new ArrayList<>(lues);
             for (BufferedImage img : modeles.lignesAgrandies(decoupage.carte(), DEBUT_COLONNE - 0.1)) {
+                if (budget.epuise()) {
+                    break;
+                }
                 ModelesPaddle.LigneArabe l = modeles.lireArabeDetaillee(img);
                 plus.add(new Lecture(espaces(l.texte()), false, l.probabilites()));
             }
@@ -168,7 +181,9 @@ public class LecteurNomsArabes {
         Choix nom = choisir(r.nom(), r.nomArabe(), lues, bande, noms);
         log.debug("[diag arabe] controle : nom={}, prenom={}", nom.verdict(), prenom.verdict());
         return new LectureRecto(r.cin(), r.nom(), r.prenom(), nom.texte(), prenom.texte(),
-                bilan(nom.verdict(), prenom.verdict()));
+                bilan(nom.verdict(), prenom.verdict()),
+                nom.verdict() == ControleArabe.CORRIGE_PAR_LISTE
+                        || prenom.verdict() == ControleArabe.CORRIGE_PAR_LISTE);
     }
 
     private static ControleArabe bilan(ControleArabe a, ControleArabe b) {
@@ -399,16 +414,22 @@ public class LecteurNomsArabes {
      * Relit la bande du nom arabe a cote de la ligne du nom francais {@code latin}. La ligne francaise
      * est retrouvee en relisant les lignes de gauche avec le modele latin.
      */
-    private List<Lecture> relireBande(ModelesPaddle.Decoupage d, String latin, double fin) {
+    private List<Lecture> relireBande(ModelesPaddle.Decoupage d, String latin, double fin, BudgetTemps budget) {
         String cle = lettres(latin);
         int largeur = d.carte().getWidth();
         for (ZoneTexte z : d.zones()) {
+            if (budget.epuise()) {
+                return List.of();
+            }
             if (z.x1() >= DEBUT_COLONNE * largeur || !lettres(modeles.lireLatin(z.image()).texte()).equals(cle)) {
                 continue;
             }
             // a la hauteur habituelle, puis plus haut (ancien modele de carte : nom arabe plus haut)
             List<Lecture> res = new ArrayList<>();
             for (double decalage : DECALAGES_BANDE) {
+                if (budget.epuise()) {
+                    break;
+                }
                 BufferedImage img = ModelesPaddle.bandeArabe(d.carte(), z.boite(), decalage, fin);
                 if (img != null) {
                     ModelesPaddle.LigneArabe l = modeles.lireArabeDetaillee(img);

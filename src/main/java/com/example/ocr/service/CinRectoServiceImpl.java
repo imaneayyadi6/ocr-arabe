@@ -5,7 +5,9 @@ import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.example.ocr.config.OcrProperties;
 import com.example.ocr.dto.response.CinRectoResponse;
+import com.example.ocr.engine.BudgetTemps;
 import com.example.ocr.image.ImageLoader;
 import com.example.ocr.recto.LecteurRecto;
 import com.example.ocr.recto.LecteurNomsArabes;
@@ -27,23 +29,42 @@ public class CinRectoServiceImpl implements CinRectoService {
             + "peuvent etre mal lus";
     static final String ARABE_NON_CONFIRME = "Nom ou prenom en arabe non confirme (illisible ou different du nom "
             + "en francais) : saisissez-le manuellement";
+    static final String ARABE_CORRIGE = "Nom ou prenom en arabe corrige avec la liste des noms connus : "
+            + "comparez-le a la carte";
+    static final String BUDGET_DEPASSE = "Temps de lecture depasse : lecture arretee, saisissez les champs vides "
+            + "ou reprenez une photo plus nette";
+    static final String SECOURS = "Lecture de secours (Tesseract), moins precise : noms en arabe non lus, "
+            + "saisissez-les manuellement";
     static final String RECTO_ILLISIBLE = "Recto illisible : reprenez une photo nette du recto, a plat et bien eclairee";
 
     private final LecteurRecto lecteur;
     private final LecteurRectoPaddle lecteurPaddle;
     private final LecteurNomsArabes lecteurArabe;
+    private final OcrProperties proprietes;
 
     @Override
     public CinRectoResponse lire(byte[] contenu) {
         long debut = System.nanoTime();
+        BudgetTemps budget = BudgetTemps.de(proprietes.budgetMs());
         BufferedImage image = ImageLoader.charger(contenu);
-        // PaddleOCR (modeles ONNX) s'ils sont installes, sinon Tesseract
+        // PaddleOCR (modeles ONNX) ; Tesseract en secours si les modeles sont absents ou tombent en panne
         boolean paddle = lecteurPaddle.disponible();
+        LectureRecto r = null;
+        if (paddle) {
+            try {
+                r = lecteurPaddle.lire(image, budget);
+            } catch (MoteurOcrException e) {
+                log.warn("PaddleOCR en erreur, lecture du recto par Tesseract : {}", e.getMessage());
+                paddle = false;
+            }
+        }
+        if (r == null) {
+            r = lecteur.lire(image);
+        }
         String moteur = paddle ? "paddle" : "tesseract";
-        LectureRecto r = paddle ? lecteurPaddle.lire(image) : lecteur.lire(image);
         if (paddle && !r.vide() && lecteurArabe.disponible()) {
             try {
-                r = lecteurArabe.completer(image, r);
+                r = lecteurArabe.completer(image, r, budget);
             } catch (MoteurOcrException e) {
                 // les champs en francais restent ; les noms en arabe sont a saisir
                 log.warn("Lecture des noms en arabe impossible : {}", e.getMessage());
@@ -63,12 +84,19 @@ public class CinRectoServiceImpl implements CinRectoService {
                 alertes.add(CIN_NON_LUE);
             if (r.nom() == null || r.prenom() == null)
                 alertes.add(NOM_NON_LU);
-            // CONFIRME et CORRIGE_PAR_LISTE : pas d'alerte en plus de "relisez tous les champs"
-            if (r.controleArabe() == ControleArabe.DESACCORD)
+            boolean sansArabe = r.nomArabe() == null && r.prenomArabe() == null;
+            // sansArabe : modele arabe absent, en panne ou arrete par le budget
+            if (r.controleArabe() == ControleArabe.DESACCORD || paddle && sansArabe)
                 alertes.add(ARABE_NON_CONFIRME);
-            else if (r.controleArabe() == ControleArabe.NON_CONTROLE && (r.nomArabe() != null || r.prenomArabe() != null))
+            else if (r.controleArabe() == ControleArabe.NON_CONTROLE && !sansArabe)
                 alertes.add(ARABE_A_RELIRE);
+            if (r.corrigeParListe())
+                alertes.add(ARABE_CORRIGE);
+            if (!paddle)
+                alertes.add(SECOURS);
         }
+        if (budget.depasse())
+            alertes.add(BUDGET_DEPASSE);
         log.info("Lecture recto ({}) : statut={}, cin lue={}, nom et prenom lus={}, en arabe={} ({}), duree={} ms",
                 moteur, statut, r.cin() != null, r.nom() != null && r.prenom() != null,
                 r.nomArabe() != null && r.prenomArabe() != null, r.controleArabe(), dureeMs);
