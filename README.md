@@ -214,7 +214,7 @@ Résultats (PC portable, 12 processeurs logiques, 78 lectures par ligne de moteu
 | | CIN exacte | Prénom / nom français | Noms arabes de la liste | Noms arabes hors liste | Temps moyen / max |
 |---|---|---|---|---|---|
 | Recto, ONNX | 77/78 | 78/78 et 78/78 | 114/114 | 30/42 (7 vides, 4 faux, 1 espace) | 1,4 s / 3,8 s |
-| Recto, secours Tesseract | 45/78 (33 vides) | 32/78 et 32/78 (1 faux chacun) | non lus | non lus | 0,7 s / 2,2 s |
+| Recto, secours Tesseract | 67/78 (11 vides) | 57/78 et 56/78 (1 et 2 faux) | non lus | non lus | 0,8 s / 1,8 s |
 | Verso, MRZ | 48/78 (4 fausses) | 47/78 et 50/78 | | | 2,0 s / 6,0 s |
 
 Un nom français à un espace près (`ELAMRI`) est compté juste. Les cartes sont dessinées avec les polices de Windows : ces

@@ -99,7 +99,10 @@ class CinRectoServiceImplTest {
         when(paddle.disponible()).thenReturn(false);
         when(tesseract.lire(any())).thenReturn(new LectureRecto(null, null, null));
 
-        assertThat(service.lire(png).statut()).isEqualTo(StatutLecture.ILLISIBLE);
+        CinRectoResponse r = service.lire(png);
+
+        assertThat(r.statut()).isEqualTo(StatutLecture.ILLISIBLE);
+        assertThat(r.alertes()).contains(CinRectoServiceImpl.SECOURS);
         verify(arabe, never()).completer(any(), any(), any());
     }
 
